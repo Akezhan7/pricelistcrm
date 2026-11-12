@@ -1,3 +1,4 @@
+const { assertOrderSupplierApproval } = require('../services/supplierOrderApprovalService');
 const { validationResult } = require('express-validator');
 const { Op } = require('sequelize');
 const {
@@ -510,6 +511,8 @@ async function addGroupToExistingOrder({ group, targetOrderId, list, actor, now,
     error.statusCode = 409;
     throw error;
   }
+
+  await assertOrderSupplierApproval({ order, transaction, action: 'edit' });
 
   const [existingItems, lifecyclePurchases] = await Promise.all([
     OrderItem.findAll({

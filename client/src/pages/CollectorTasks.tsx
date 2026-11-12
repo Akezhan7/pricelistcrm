@@ -297,9 +297,10 @@ export const CollectorTasks: React.FC = () => {
                               </p>
                               {item.product?.article && (
                                 <p className="text-caption text-text-muted">
-                                  Артикул: {item.product.article}
+                                  Артикул: {item.variation?.sku || item.product.article}
                                 </p>
                               )}
+                              {item.variation && <p className="text-caption text-text-muted">{item.variation.name}: {item.variation.value}</p>}
                             </div>
                             <p className="shrink-0 text-body-medium tabular-nums text-brand-black">
                               {item.quantity} шт

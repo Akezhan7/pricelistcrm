@@ -1,3 +1,6 @@
+const { lockAndCheckOrder, publishSupplierRequest } = require('../services/supplierOrderApprovalService');
+const { getSupplierAccessUrl, portalError } = require('../services/supplierPortalService');
+const { releaseOrderItemLinks } = require('../services/orderItemLinkService');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const {
@@ -14,16 +17,16 @@ const {
   OrderConfirmation,
   CollectorTask,
   ProductLifecyclePurchase,
-  ProductActionHistory,
-  ProcurementList,
   ProcurementListItem,
   WarehouseReceipt,
   StockHistory,
+  SupplierPortalAccount,
+  SupplierOrderRequest,
 } = require('../models');
 const { recalculateSupplierDebt } = require('./paymentController');
 const { isProductCostPriceLocked, rememberOrderItemPrices } = require('../services/supplierPriceService');
 const { createPriceHistoryRecord } = require('./priceHistoryController');
-const { formatOrderMessage, generateWhatsAppLink } = require('../utils/whatsappFormatter');
+const { formatOrderMessage, generateWhatsAppLink, appendSupplierPortalLink } = require('../utils/whatsappFormatter');
 const { generateOrderNumber } = require('../services/orderNumberService');
 const { buildOrderItemSyncPlan } = require('../services/orderItemSyncService');
 const {
@@ -569,6 +572,8 @@ exports.updateOrder = async (req, res) => {
       lock: true,
     });
 
+    if (order) await lockAndCheckOrder(order, transaction, 'edit');
+
     if (!order) {
       const error = new Error('Заявка не найдена');
       error.statusCode = 404;
@@ -956,73 +961,7 @@ const getOrderDocumentCounts = async (order, transaction) => {
   };
 };
 
-const releaseOrderItemLinks = async ({ order, orderItemIds, actorId, transaction }) => {
-  if (orderItemIds.length === 0) return;
 
-  const [linkedProcurementItems, lifecyclePurchases] = await Promise.all([
-    ProcurementListItem.findAll({
-      where: { orderItemId: { [Op.in]: orderItemIds } },
-      transaction,
-      lock: true,
-    }),
-    ProductLifecyclePurchase.findAll({
-      where: { orderId: order.id, orderItemId: { [Op.in]: orderItemIds } },
-      transaction,
-      lock: true,
-    }),
-  ]);
-
-  let targetList = await ProcurementList.findOne({
-    where: { status: 'open' },
-    transaction,
-    lock: true,
-  });
-  if (!targetList && linkedProcurementItems.length > 0) {
-    targetList = await ProcurementList.findByPk(linkedProcurementItems[0].procurementListId, {
-      transaction,
-      lock: true,
-    });
-    if (targetList) await targetList.update({ status: 'open', processedAt: null }, { transaction });
-  }
-
-  for (const item of linkedProcurementItems) {
-    if (!targetList) {
-      await item.update({ orderItemId: null }, { transaction });
-      continue;
-    }
-    // Товар могли добавить в лист заново после оформления — тогда ждущая позиция уже есть.
-    const duplicate = await ProcurementListItem.findOne({
-      where: {
-        procurementListId: targetList.id,
-        productId: item.productId,
-        orderItemId: null,
-        id: { [Op.ne]: item.id },
-      },
-      transaction,
-      lock: true,
-    });
-    if (duplicate) await item.destroy({ transaction });
-    else if (Number(item.procurementListId) === Number(targetList.id)) {
-      await item.update({ orderItemId: null }, { transaction });
-    } else {
-      await item.update({ procurementListId: targetList.id, orderItemId: null }, { transaction });
-    }
-  }
-
-  for (const purchase of lifecyclePurchases) {
-    await purchase.destroy({ transaction });
-    await ProductActionHistory.create({
-      productId: purchase.productId,
-      actorId,
-      actionType: 'purchase_order_line_released',
-      fromStatus: 'purchase',
-      toStatus: 'purchase',
-      message: 'Lifecycle purchase released after order line removal',
-      metadata: { orderId: order.id, orderItemId: purchase.orderItemId },
-      createdAt: new Date(),
-    }, { transaction });
-  }
-};
 
 exports.getOrderStatusOptions = async (req, res) => {
   try {
@@ -1094,6 +1033,8 @@ exports.changeOrderStatus = async (req, res) => {
     const order = await Order.findOne({
       where: { id, isActive: true }
     });
+
+    if (order) await lockAndCheckOrder(order, transaction, 'advance');
 
     if (!order) {
       await transaction.rollback();
@@ -1180,9 +1121,9 @@ exports.changeOrderStatus = async (req, res) => {
   } catch (error) {
     await transaction.rollback();
     console.error('Ошибка изменения статуса:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка изменения статуса',
+      message: error.statusCode ? error.message : 'Ошибка изменения статуса',
       error: error.message
     });
   }
@@ -1205,6 +1146,8 @@ exports.deleteOrder = async (req, res) => {
       transaction,
       lock: true,
     });
+
+    if (order) await lockAndCheckOrder(order, transaction, 'edit');
 
     if (!order) {
       const error = new Error('Заявка не найдена');
@@ -1279,6 +1222,8 @@ exports.changeSettlementType = async (req, res) => {
       transaction,
       lock: true,
     });
+    if (order) await lockAndCheckOrder(order, transaction, 'edit');
+
     if (!order) {
       const error = new Error('Заявка не найдена');
       error.statusCode = 404;
@@ -1343,6 +1288,8 @@ exports.updatePayment = async (req, res) => {
       transaction,
       lock: true,
     });
+
+    if (order) await lockAndCheckOrder(order, transaction, 'payment');
 
     if (!order) {
       await transaction.rollback();
@@ -1480,9 +1427,9 @@ exports.updatePayment = async (req, res) => {
       await transaction.rollback();
     }
     console.error('Ошибка обновления оплаты:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка регистрации оплаты',
+      message: error.statusCode ? error.message : 'Ошибка регистрации оплаты',
       error: error.message
     });
   }
@@ -1573,6 +1520,8 @@ exports.updateProductPricesFromOrder = async (req, res) => {
         },
       ],
     });
+
+    if (order) await lockAndCheckOrder(order, transaction, 'advance');
 
     if (!order) {
       await transaction.rollback();
@@ -1672,9 +1621,9 @@ exports.updateProductPricesFromOrder = async (req, res) => {
   } catch (error) {
     await transaction.rollback();
     console.error('Ошибка обновления цен товаров:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка обновления цен товаров',
+      message: error.statusCode ? error.message : 'Ошибка обновления цен товаров',
       error: error.message,
     });
   }
@@ -1726,16 +1675,27 @@ exports.getWhatsAppMessage = async (req, res) => {
     }
 
     // Формируем сообщение
-    const message = formatOrderMessage(order, {
+    let message = formatOrderMessage(order, {
       useInternalNames: useInternalNames === 'true',
       includeHeader: true,
       includeFooter: true,
     });
 
+    let portalAccessUrl = null;
+    if (order.type === 'purchase' && ['admin', 'purchase_manager'].includes(req.user.role)) {
+      const published = await SupplierOrderRequest.findOne({ where: { orderId: order.id, supplierId: order.supplierId }, order: [['revision', 'DESC']] });
+      const account = published && await SupplierPortalAccount.findOne({ where: { supplierId: order.supplierId, isActive: true } });
+      if (account) {
+        portalAccessUrl = getSupplierAccessUrl(account, order.id);
+        message = appendSupplierPortalLink(message, portalAccessUrl);
+      }
+    }
+
     res.json({
       success: true,
       data: {
         message,
+        portalAccessUrl,
         supplier: {
           name: order.supplier.name,
           whatsapp: order.supplier.whatsapp,
@@ -1808,41 +1768,40 @@ exports.sendToWhatsApp = async (req, res) => {
     }
 
     // Используем кастомное сообщение или формируем автоматически
-    const message = customMessage || formatOrderMessage(order, {
-      useInternalNames,
-      includeHeader: true,
-      includeFooter: true,
-    });
-
-    // Генерируем WhatsApp deep link
-    const whatsappLink = generateWhatsAppLink(order.supplier.whatsapp, message);
-
-    // Обновляем статус заявки на "Отправлена поставщику"
-    const transaction = await sequelize.transaction();
-    try {
-      const oldStatus = order.status;
-      await order.update(
-        { status: 'Отправлена поставщику' },
-        { transaction }
-      );
-
-      // Логируем изменение статуса
-      await OrderStatusHistory.create(
-        {
-          orderId: order.id,
-          oldStatus,
-          newStatus: 'Отправлена поставщику',
-          changedBy: req.user.id,
-          comment: 'Отправлено в WhatsApp',
-        },
-        { transaction }
-      );
-
-      await transaction.commit();
-    } catch (error) {
-      await transaction.rollback();
-      throw error;
+    let message;
+    let portalAccessUrl = null;
+    if (order.type === 'purchase') {
+      const prepared = await sequelize.transaction(async (transaction) => {
+        const current = await Order.findByPk(order.id, { transaction, lock: true });
+        if (!current) throw portalError(404, 'Заявка не найдена');
+        const previous = await SupplierOrderRequest.findOne({ where: { orderId: order.id, supplierId: current.supplierId }, order: [['revision', 'DESC']], transaction });
+        await publishSupplierRequest({ orderId: order.id, actorId: req.user.id, publicComment: previous?.requestSnapshot?.publicComment || '', transaction });
+        await order.reload({ transaction });
+        if (!order.supplier?.whatsapp) throw portalError(400, 'У поставщика не указан номер WhatsApp');
+        const account = await SupplierPortalAccount.findOne({ where: { supplierId: order.supplierId, isActive: true }, transaction });
+        if (!account) throw portalError(409, 'Доступ поставщика к кабинету отключён');
+        const accessUrl = getSupplierAccessUrl(account, order.id);
+        const text = customMessage || formatOrderMessage(order, { useInternalNames, includeHeader: true, includeFooter: true });
+        return { accessUrl, message: appendSupplierPortalLink(text, accessUrl) };
+      });
+      portalAccessUrl = prepared.accessUrl;
+      message = prepared.message;
+    } else {
+      // Preserve the existing WhatsApp workflow for return orders.
+      const transaction = await sequelize.transaction();
+      try {
+        await lockAndCheckOrder(order, transaction, 'edit');
+        const oldStatus = order.status;
+        await order.update({ status: 'Отправлена поставщику' }, { transaction });
+        await OrderStatusHistory.create({ orderId: order.id, oldStatus, newStatus: 'Отправлена поставщику', changedBy: req.user.id, comment: 'Отправлено в WhatsApp' }, { transaction });
+        await transaction.commit();
+      } catch (error) {
+        await transaction.rollback();
+        throw error;
+      }
+      message = customMessage || formatOrderMessage(order, { useInternalNames, includeHeader: true, includeFooter: true });
     }
+    const whatsappLink = generateWhatsAppLink(order.supplier.whatsapp, message);
 
     res.json({
       success: true,
@@ -1850,6 +1809,7 @@ exports.sendToWhatsApp = async (req, res) => {
         whatsappLink,
         deepLink: whatsappLink, // Для совместимости с фронтендом
         message,
+        portalAccessUrl,
         supplier: {
           id: order.supplier.id,
           name: order.supplier.name,
@@ -1860,9 +1820,9 @@ exports.sendToWhatsApp = async (req, res) => {
     });
   } catch (error) {
     console.error('Ошибка отправки в WhatsApp:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка отправки в WhatsApp',
+      message: error.statusCode ? error.message : 'Ошибка отправки в WhatsApp',
       error: error.message,
     });
   }
@@ -1916,6 +1876,8 @@ exports.confirmOrder = async (req, res) => {
     const transaction = await sequelize.transaction();
 
     try {
+      await lockAndCheckOrder(order, transaction, 'edit');
+
       // Создаём записи подтверждения для всех товаров (полное подтверждение)
       const confirmations = order.items.map(item => ({
         orderId: order.id,
@@ -1960,9 +1922,9 @@ exports.confirmOrder = async (req, res) => {
     }
   } catch (error) {
     console.error('Ошибка подтверждения заявки:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка подтверждения заявки',
+      message: error.statusCode ? error.message : 'Ошибка подтверждения заявки',
       error: error.message,
     });
   }
@@ -2019,6 +1981,8 @@ exports.partialConfirmOrder = async (req, res) => {
     const transaction = await sequelize.transaction();
 
     try {
+      await lockAndCheckOrder(order, transaction, 'edit');
+
       // Создаём записи подтверждения
       const confirmations = items.map(item => {
         const orderItem = order.items.find(oi => oi.productId === item.productId);
@@ -2078,9 +2042,9 @@ exports.partialConfirmOrder = async (req, res) => {
     }
   } catch (error) {
     console.error('Ошибка частичного подтверждения заявки:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка частичного подтверждения заявки',
+      message: error.statusCode ? error.message : 'Ошибка частичного подтверждения заявки',
       error: error.message,
     });
   }
@@ -2145,6 +2109,8 @@ exports.assignCollector = async (req, res) => {
     const transaction = await sequelize.transaction();
 
     try {
+      await lockAndCheckOrder(order, transaction, 'advance');
+
       // Создаём задание для сборщика
       const task = await CollectorTask.create(
         {
@@ -2201,9 +2167,9 @@ exports.assignCollector = async (req, res) => {
     }
   } catch (error) {
     console.error('Ошибка назначения сборщика:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка назначения сборщика',
+      message: error.statusCode ? error.message : 'Ошибка назначения сборщика',
       error: error.message,
     });
   }
@@ -2245,6 +2211,8 @@ exports.markAsCollected = async (req, res) => {
     const transaction = await sequelize.transaction();
 
     try {
+      await lockAndCheckOrder(order, transaction, 'advance');
+
       // Обновляем статус заявки
       const oldStatus = order.status;
       await order.update({ status: 'Забрана' }, { transaction });
@@ -2288,9 +2256,9 @@ exports.markAsCollected = async (req, res) => {
     }
   } catch (error) {
     console.error('Ошибка отметки товара как собранного:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка отметки товара как собранного',
+      message: error.statusCode ? error.message : 'Ошибка отметки товара как собранного',
       error: error.message,
     });
   }

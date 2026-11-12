@@ -37,6 +37,14 @@ const EmployeeTaskAssignee = require('./EmployeeTaskAssignee');
 const EmployeeTaskAttachment = require('./EmployeeTaskAttachment');
 const ProcurementList = require('./ProcurementList');
 const ProcurementListItem = require('./ProcurementListItem');
+const SupplierPortalAccount = require('./SupplierPortalAccount');
+const SupplierOrderRequest = require('./SupplierOrderRequest');
+
+SupplierPortalAccount.belongsTo(Supplier, { foreignKey: 'supplierId', as: 'supplier', onDelete: 'RESTRICT' });
+SupplierOrderRequest.belongsTo(Order, { foreignKey: 'orderId', as: 'order', onDelete: 'RESTRICT' });
+SupplierOrderRequest.belongsTo(Supplier, { foreignKey: 'supplierId', as: 'supplier', onDelete: 'RESTRICT' });
+SupplierOrderRequest.belongsTo(User, { foreignKey: 'publishedBy', as: 'publisher', onDelete: 'RESTRICT' });
+SupplierOrderRequest.belongsTo(SupplierPortalAccount, { foreignKey: 'respondedBy', as: 'respondent', onDelete: 'RESTRICT' });
 
 // Связи между рынками и секторами
 Market.hasMany(Sector, {

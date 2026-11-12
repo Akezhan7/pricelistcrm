@@ -1,0 +1,35 @@
+export type SupplierRequestStatus = 'awaiting_supplier' | 'awaiting_buyer' | 'accepted' | 'rejected' | 'withdrawn' | 'superseded';
+export const supplierRequestLabels: Record<SupplierRequestStatus, string> = {
+  awaiting_supplier: 'Ожидает ответа поставщика', awaiting_buyer: 'Ответ на согласовании', accepted: 'Согласовано',
+  rejected: 'Нужно пересогласовать', withdrawn: 'Согласование отозвано', superseded: 'Предыдущая редакция',
+};
+export interface SupplierPortalAccount { id: number; supplierId: number; login: string | null; isActive: boolean; supplierName?: string; accessUrl?: string }
+export interface SupplierRequestItem {
+  orderItemId: number; productId: number; productVariationId: number | null; name: string; article: string;
+  variationName: string; variationValue: string; variationSku: string; quantity: number; unitPrice: string;
+  image?: string | null;
+}
+export interface SupplierResponseItem {
+  orderItemId: number; availability: 'available' | 'unavailable' | 'replacement'; quantity: number;
+  unitPrice: string; comment: string; replacementDescription: string;
+}
+export interface SupplierAcceptedItem {
+  id: number; productId: number; productVariationId: number | null; quantity: number; priceAtPurchase: string;
+  name?: string; article?: string; variationName?: string; variationValue?: string; variationSku?: string;
+  image?: string | null;
+}
+export interface SupplierRequest {
+  id: number; orderId: number; revision: number; status: SupplierRequestStatus;
+  requestSnapshot: { orderId: number; orderNumber: string; supplierId: number; publicComment: string; items: SupplierRequestItem[] };
+  responseSnapshot: SupplierResponseItem[] | null;
+  acceptedSnapshot: { items: SupplierAcceptedItem[]; totalAmount: string; status: string } | null;
+  createdAt: string; respondedAt: string | null; decidedAt: string | null; decisionReason: string | null;
+  decisionHistory?: { action: string; actorId: number; actorName: string; at: string; reason: string | null }[];
+  publisher?: { id: number; name: string }; respondent?: { id: number; login: string | null };
+}
+export interface SupplierApprovalHistory { requests: SupplierRequest[]; accessUrl?: string | null; lifecycleItemIds: number[]; linkedProcurementItemIds: number[] }
+export interface SupplierDecision {
+  action: 'accept' | 'reject' | 'withdraw'; reason?: string;
+  replacements?: Record<number, { productId: number; productVariationId: number | null }>;
+  rememberSupplierPrices?: number[];
+}

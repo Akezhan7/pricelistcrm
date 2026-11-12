@@ -1,0 +1,287 @@
+// Destructive setup is restricted to the disposable local test database.
+const assert = require('assert/strict');
+if (process.env.DB_NAME !== 'crm_supplier_portal_test' || process.env.DB_HOST !== '127.0.0.1' || process.env.DB_PORT !== '55439') {
+  throw new Error('Use only the dedicated local crm_supplier_portal_test database on 127.0.0.1:55439');
+}
+process.env.JWT_SECRET = 'supplier-portal-integration-test';
+process.env.CLIENT_URL = 'https://crm.example.test';
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const { sequelize, User, Supplier, Product, Order, OrderItem, SupplierOrderRequest, SupplierPortalAccount,
+  OrderCorrection, ProductLifecyclePurchase, ProcurementList, ProcurementListItem, CollectorTask, ProductVariation } = require('../models');
+const migration = require('../migrations/20261109000000-create-supplier-portal');
+const passwordlessMigration = require('../migrations/20261111000000-allow-passwordless-supplier-accounts');
+const { publishSupplierRequest, submitSupplierResponse, decideSupplierResponse } = require('../services/supplierOrderApprovalService');
+let server;
+
+async function main() {
+  await sequelize.sync({ force: true });
+  await migration.down(sequelize.getQueryInterface());
+  await migration.up(sequelize.getQueryInterface());
+  await passwordlessMigration.up(sequelize.getQueryInterface());
+  await passwordlessMigration.down(sequelize.getQueryInterface());
+  await passwordlessMigration.up(sequelize.getQueryInterface());
+  const admin = await User.create({ name: 'Тест администратор', email: 'portal-admin@example.test', password: 'test123456', role: 'admin' });
+  const buyer = await User.create({ name: 'Тест закупщик', email: 'portal-buyer@example.test', password: 'test123456', role: 'purchase_manager' });
+  const collector = await User.create({ name: 'Тест сборщик', email: 'portal-collector@example.test', password: 'test123456', role: 'collector' });
+  const suppliers = await Supplier.bulkCreate([1, 2].map((i) => ({ name: `Поставщик ${i}`, address: 'Тестовый адрес', phone: '77000000000' })));
+  const products = await Product.bulkCreate([1, 2, 3, 4, 5, 6].map((i) => ({ name: `Товар ${i}`, article: `PORTAL-${i}`, costPrice: '2.10', sellingPrice: 5, currentStock: 100 })));
+  const variation = await ProductVariation.create({ productId: products[5].id, name: 'Размер', value: '4×350', sku: 'PORTAL-6-350', price: 5 });
+  const app = express(); app.use(express.json());
+  app.use('/api/supplier-portal', require('../routes/supplierPortal'));
+  app.use('/api/suppliers', require('../routes/suppliers'));
+  app.use('/api/orders', require('../routes/orders'));
+  app.use('/api/warehouse', require('../routes/warehouse'));
+  app.use('/api/payments', require('../routes/payments'));
+  app.use('/api/collector', require('../routes/collector'));
+  server = await new Promise((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+  const adminToken = jwt.sign({ id: admin.id }, process.env.JWT_SECRET);
+  const buyerToken = jwt.sign({ id: buyer.id }, process.env.JWT_SECRET);
+  async function http(path, { token = buyerToken, method = 'GET', body, status = 200 } = {}) {
+    const response = await fetch(`${base}${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const result = await response.json();
+    assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(result)}`);
+    return result.data;
+  }
+  await http(`/suppliers/${suppliers[0].id}/portal-account`, { method: 'PUT', token: adminToken, body: { login: 'supplier-a', password: 'test123456', isActive: true } });
+  await http(`/suppliers/${suppliers[1].id}/portal-account`, { method: 'PUT', token: adminToken, body: { login: 'supplier-b', password: 'test123456', isActive: true } });
+  await http(`/suppliers/${suppliers[0].id}/portal-account`, { token: buyerToken, status: 403 });
+  const supplierSession = await http('/supplier-portal/auth/login', { method: 'POST', body: { login: 'supplier-a', password: 'test123456' } });
+  const supplierB = await http('/supplier-portal/auth/login', { method: 'POST', body: { login: 'supplier-b', password: 'test123456' } });
+  assert.equal((await http('/supplier-portal/orders', { token: supplierSession.token })).orders.length, 0);
+  await http('/orders', { token: supplierSession.token, status: 401 });
+  await http('/supplier-portal/me', { token: adminToken, status: 401 });
+  let number = 0;
+  async function makeOrder(count = 5) {
+    const order = await Order.create({ orderNumber: `PORTAL-TEST-${++number}`, supplierId: suppliers[0].id, createdBy: buyer.id, totalAmount: (count * 10 * 2.1).toFixed(2), notes: 'private order note' });
+    await OrderItem.bulkCreate(products.slice(0, count).map((product) => ({ orderId: order.id, productId: product.id, quantity: 10, priceAtPurchase: '2.10', totalPrice: '21.00', notes: 'private item note' })));
+    return order;
+  }
+  const order = await makeOrder();
+  const published = await Promise.all([1, 2].map(() => publishSupplierRequest({ orderId: order.id, actorId: buyer.id, publicComment: 'Публичный комментарий' })));
+  assert.equal(published[0].id, published[1].id);
+  const request = published[0];
+  assert.equal(await SupplierOrderRequest.count({ where: { orderId: order.id } }), 1);
+  await assert.rejects(SupplierOrderRequest.create({ orderId: order.id, supplierId: suppliers[0].id, revision: 99,
+    status: 'awaiting_supplier', requestSnapshot: request.requestSnapshot, contentHash: request.contentHash, publishedBy: buyer.id }),
+  { name: 'SequelizeUniqueConstraintError' });
+  const details = await http(`/supplier-portal/orders/${order.id}`, { token: supplierSession.token });
+  assert.equal(JSON.stringify(details).includes('private'), false);
+  await http(`/supplier-portal/orders/${order.id}`, { token: supplierB.token, status: 404 });
+  const rows = request.requestSnapshot.items.map((item, i) => ({ orderItemId: item.orderItemId, availability: i === 3 ? 'unavailable' : i === 4 ? 'replacement' : 'available', quantity: i === 3 ? 0 : i === 1 ? 7 : 10,
+    unitPrice: i === 2 ? '2.30' : '2.10', replacementDescription: i === 4 ? 'Хомут 4×350' : '' }));
+  const account = await SupplierPortalAccount.findOne({ where: { supplierId: suppliers[0].id } });
+  await Promise.all([1, 2].map(() => submitSupplierResponse({ orderId: order.id, requestId: request.id, supplierId: suppliers[0].id, supplierAccountId: account.id, items: rows })));
+  assert.equal((await order.reload()).totalAmount, '105.00');
+  await http(`/orders/${order.id}/status`, { method: 'PATCH', body: { status: 'Подтверждена' }, status: 409 });
+  await http(`/orders/${order.id}/confirm`, { method: 'POST', body: {}, status: 409 });
+  await http(`/orders/${order.id}/assign-collector`, { method: 'POST', body: { collectorId: collector.id }, status: 409 });
+  await http(`/orders/${order.id}/payment`, { method: 'PATCH', body: { amount: 1 }, status: 409 });
+  await http('/payments', { method: 'POST', body: { supplierId: suppliers[0].id, amount: 1, orderIds: [order.id] }, status: 409 });
+  await http(`/warehouse/receive/${order.id}`, { method: 'POST', body: { items: request.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, productId: item.productId, expectedQuantity: item.quantity, receivedQuantity: item.quantity })) }, status: 409 });
+  const accept = { orderId: order.id, requestId: request.id, actorId: buyer.id, action: 'accept', replacements: { [rows[4].orderItemId]: { productId: products[5].id, productVariationId: variation.id } } };
+  await Promise.all([1, 2].map(() => decideSupplierResponse(accept)));
+  assert.equal((await order.reload()).totalAmount, '79.70');
+  assert.equal(order.status, 'Частично подтверждена');
+  assert.equal(await OrderCorrection.count({ where: { orderId: order.id } }), 1);
+  const final = await OrderItem.findAll({ where: { orderId: order.id }, order: [['id', 'ASC']] });
+  assert.equal(final.length, 4); assert.equal(final[3].productId, products[5].id);
+  assert.equal(Number((await products[5].reload()).currentStock), 100);
+  assert.equal(JSON.stringify(await http(`/supplier-portal/orders/${order.id}`, { token: supplierSession.token })).includes('private'), false);
+  await http(`/orders/${order.id}`, { method: 'PUT', body: { notes: 'bypass' }, status: 409 });
+  const assigned = await http(`/orders/${order.id}/assign-collector`, { method: 'POST', body: { collectorId: collector.id } });
+  const collectorToken = jwt.sign({ id: collector.id }, process.env.JWT_SECRET);
+  const tasks = await http('/collector/tasks', { token: collectorToken });
+  assert.equal(tasks.tasks[0].order.items.find((item) => item.productId === products[5].id).variation.value, '4×350');
+  const pendingReceipts = await http('/warehouse/pending-receipts');
+  assert.equal(pendingReceipts.orders.find((row) => row.id === order.id).items.find((item) => item.productId === products[5].id).variation.sku, 'PORTAL-6-350');
+  await http(`/collector/tasks/${assigned.task.id}/start`, { method: 'PUT', token: collectorToken, body: {} });
+  await http(`/collector/tasks/${assigned.task.id}/complete`, { method: 'PUT', token: collectorToken, body: {} });
+  assert.equal((await order.reload()).status, 'Забрана');
+  await http(`/collector/tasks/${assigned.task.id}/complete`, { method: 'PUT', token: collectorToken, body: {}, status: 400 });
+  await http(`/warehouse/receive/${order.id}`, { method: 'POST', body: { items: final.map((item) => ({ orderItemId: item.id, productId: item.productId, expectedQuantity: item.quantity, receivedQuantity: item.quantity })) } });
+  assert.equal(Number((await products[5].reload()).currentStock), 110);
+  assert.equal(Number((await products[4].reload()).currentStock), 100);
+  assert.equal((await order.reload()).status, 'Принята на складе');
+  await assert.rejects(publishSupplierRequest({ orderId: order.id, actorId: buyer.id }), { statusCode: 409 });
+  assert.equal(await CollectorTask.count({ where: { orderId: order.id } }), 1);
+
+  const rollbackOrder = await makeOrder(1);
+  const rollbackRequest = await publishSupplierRequest({ orderId: rollbackOrder.id, actorId: buyer.id });
+  await submitSupplierResponse({ orderId: rollbackOrder.id, requestId: rollbackRequest.id, supplierId: suppliers[0].id, supplierAccountId: account.id,
+    items: [{ orderItemId: rollbackRequest.requestSnapshot.items[0].orderItemId, availability: 'available', quantity: 3, unitPrice: '8.00' }] });
+  const createCorrection = OrderCorrection.create;
+  OrderCorrection.create = async () => { throw new Error('Injected failure'); };
+  try { await assert.rejects(decideSupplierResponse({ orderId: rollbackOrder.id, requestId: rollbackRequest.id, actorId: buyer.id, action: 'accept' }), /Injected failure/); }
+  finally { OrderCorrection.create = createCorrection; }
+  assert.equal((await rollbackOrder.reload()).totalAmount, '21.00');
+  assert.equal((await rollbackRequest.reload()).status, 'awaiting_buyer');
+  assert.equal((await OrderItem.findOne({ where: { orderId: rollbackOrder.id } })).quantity, 10);
+  await decideSupplierResponse({ orderId: rollbackOrder.id, requestId: rollbackRequest.id, actorId: buyer.id, action: 'accept' });
+  await decideSupplierResponse({ orderId: rollbackOrder.id, requestId: rollbackRequest.id, actorId: admin.id, action: 'withdraw', reason: 'Нужно изменить состав' });
+  const audit = (await rollbackRequest.reload()).decisionHistory;
+  assert.deepEqual(audit.map((event) => event.action), ['accept', 'withdraw']);
+  assert.equal(audit[0].actorId, buyer.id);
+  assert.equal(audit[1].actorId, admin.id);
+  const nextRequest = await publishSupplierRequest({ orderId: rollbackOrder.id, actorId: buyer.id });
+  assert.equal(nextRequest.revision, 2);
+  await http(`/supplier-portal/orders/${rollbackOrder.id}/responses`, { method: 'POST', token: supplierSession.token, body: { requestId: nextRequest.id, items: [] }, status: 400 });
+  await http('/supplier-portal/orders/bad-id', { token: supplierSession.token, status: 400 });
+  await http(`/supplier-portal/orders/${rollbackOrder.id}/responses`, { method: 'POST', token: supplierB.token,
+    body: { requestId: nextRequest.id, items: [] }, status: 404 });
+
+  // Automatic payments skip pending approval; explicitly selected legacy orders remain payable.
+  const ordinary = await makeOrder(1);
+  await http('/payments', { method: 'POST', status: 201, body: { supplierId: suppliers[0].id, amount: 2, orderIds: [ordinary.id] } });
+  assert.equal(Number((await ordinary.reload()).paidAmount), 2);
+  const selectedOrders = await Promise.all([makeOrder(1), makeOrder(1), makeOrder(1)]);
+  await publishSupplierRequest({ orderId: selectedOrders[2].id, actorId: buyer.id });
+  await http('/payments', { method: 'POST', status: 409, body: { supplierId: suppliers[0].id, amount: 1, orderIds: selectedOrders.map((row) => row.id) } });
+  await assert.rejects(publishSupplierRequest({ orderId: ordinary.id, actorId: buyer.id }), { statusCode: 409 });
+  const pendingBefore = Number((await rollbackOrder.reload()).paidAmount);
+  const payment = await http('/payments', { method: 'POST', status: 201, body: { supplierId: suppliers[0].id, amount: 1000 } });
+  assert.equal(Number((await rollbackOrder.reload()).paidAmount), pendingBefore);
+  await http(`/payments/${payment.id}`, { method: 'PUT', token: adminToken, body: { amount: 1001 } });
+  assert.equal(Number((await rollbackOrder.reload()).paidAmount), pendingBefore);
+  await http(`/payments/${payment.id}`, { method: 'DELETE', token: adminToken });
+  assert.equal(Number((await rollbackOrder.reload()).paidAmount), pendingBefore);
+
+  for (const operation of ['payment', 'collection', 'cancel']) {
+    const racing = await makeOrder(1);
+    const action = operation === 'payment'
+      ? http(`/orders/${racing.id}/payment`, { method: 'PATCH', body: { amount: 1 } })
+      : operation === 'collection'
+        ? http(`/orders/${racing.id}/assign-collector`, { method: 'POST', body: { collectorId: collector.id } })
+        : http(`/orders/${racing.id}/status`, { method: 'PATCH', body: { status: 'Отменена' } });
+    const results = await Promise.allSettled([publishSupplierRequest({ orderId: racing.id, actorId: buyer.id }), action]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1, `race: ${operation}`);
+    const live = await racing.reload();
+    const publishedCount = await SupplierOrderRequest.count({ where: { orderId: racing.id } });
+    if (publishedCount) {
+      assert.equal(Number(live.paidAmount), 0);
+      assert.equal(await CollectorTask.count({ where: { orderId: racing.id } }), 0);
+      assert.equal(live.status, 'Отправлена поставщику');
+    }
+  }
+
+  const reassigned = await makeOrder(1);
+  const originalRequest = await publishSupplierRequest({ orderId: reassigned.id, actorId: buyer.id });
+  await decideSupplierResponse({ orderId: reassigned.id, requestId: originalRequest.id, actorId: buyer.id, action: 'withdraw', reason: 'Другой поставщик' });
+  await http(`/orders/${reassigned.id}`, { method: 'PUT', body: { supplierId: suppliers[1].id } });
+  assert.equal((await http(`/orders/${reassigned.id}/supplier-requests`)).accessUrl, null, 'Never share the previous supplier credential after reassignment');
+  const newSupplierRequest = await publishSupplierRequest({ orderId: reassigned.id, actorId: buyer.id, publicComment: 'Only supplier B' });
+  const oldSupplierHistory = await http(`/supplier-portal/orders/${reassigned.id}`, { token: supplierSession.token });
+  assert.equal(oldSupplierHistory.requests.length, 1);
+  assert.equal(oldSupplierHistory.requests[0].requestSnapshot.supplierId, suppliers[0].id);
+  assert.equal(JSON.stringify(oldSupplierHistory).includes('Only supplier B'), false);
+  await http(`/supplier-portal/orders/${reassigned.id}/responses`, { method: 'POST', token: supplierSession.token,
+    body: { requestId: newSupplierRequest.id, items: [] }, status: 404 });
+
+  const duplicateReplacement = await makeOrder(2);
+  const duplicateRequest = await publishSupplierRequest({ orderId: duplicateReplacement.id, actorId: buyer.id });
+  await submitSupplierResponse({ orderId: duplicateReplacement.id, requestId: duplicateRequest.id, supplierId: suppliers[0].id, supplierAccountId: account.id,
+    items: duplicateRequest.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'replacement', quantity: 5, unitPrice: '2.10', replacementDescription: '4×350' })) });
+  await decideSupplierResponse({ orderId: duplicateReplacement.id, requestId: duplicateRequest.id, actorId: buyer.id, action: 'accept',
+    replacements: Object.fromEntries(duplicateRequest.requestSnapshot.items.map((item) => [item.orderItemId, { productId: products[5].id, productVariationId: variation.id }])) });
+  const duplicated = await OrderItem.findAll({ where: { orderId: duplicateReplacement.id } });
+  assert.equal(duplicated.length, 2);
+  assert.equal(duplicated.every((item) => item.productId === products[5].id && item.productVariationId === variation.id), true);
+
+  const staleOrder = await makeOrder(1);
+  const staleRequest = await publishSupplierRequest({ orderId: staleOrder.id, actorId: buyer.id });
+  await OrderItem.update({ priceAtPurchase: '9.00' }, { where: { orderId: staleOrder.id } });
+  await assert.rejects(submitSupplierResponse({ orderId: staleOrder.id, requestId: staleRequest.id, supplierId: suppliers[0].id, supplierAccountId: account.id,
+    items: staleRequest.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'available', quantity: 10, unitPrice: '2.10' })) }), { statusCode: 409 });
+  await decideSupplierResponse({ orderId: staleOrder.id, requestId: staleRequest.id, actorId: buyer.id, action: 'withdraw', reason: 'Нужна новая редакция' });
+  const revision2 = await publishSupplierRequest({ orderId: staleOrder.id, actorId: buyer.id });
+  await submitSupplierResponse({ orderId: staleOrder.id, requestId: revision2.id, supplierId: suppliers[0].id, supplierAccountId: account.id,
+    items: revision2.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'available', quantity: 10, unitPrice: '2.10' })) });
+  await decideSupplierResponse({ orderId: staleOrder.id, requestId: revision2.id, actorId: buyer.id, action: 'reject', reason: 'Уточните цену' });
+  assert.equal((await revision2.reload()).decisionReason, 'Уточните цену');
+  assert.equal((await publishSupplierRequest({ orderId: staleOrder.id, actorId: buyer.id })).revision, 3);
+
+  const lifecycleOrder = await makeOrder(2);
+  const lifecycleItems = await OrderItem.findAll({ where: { orderId: lifecycleOrder.id }, order: [['id', 'ASC']] });
+  const list = await ProcurementList.create({ createdByUserId: buyer.id });
+  await ProcurementListItem.create({ procurementListId: list.id, productId: products[0].id, requestedQuantity: 10, orderItemId: lifecycleItems[0].id, addedByUserId: buyer.id });
+  await ProductLifecyclePurchase.create({ productId: products[0].id, supplierId: suppliers[0].id, orderId: lifecycleOrder.id, orderItemId: lifecycleItems[0].id, quantity: 10, purchasePrice: '2.10', purchasedAt: new Date(), purchasedBy: buyer.id });
+  const lifecycleRequest = await publishSupplierRequest({ orderId: lifecycleOrder.id, actorId: buyer.id });
+  await submitSupplierResponse({ orderId: lifecycleOrder.id, requestId: lifecycleRequest.id, supplierId: suppliers[0].id, supplierAccountId: account.id,
+    items: lifecycleItems.map((item, index) => ({ orderItemId: item.id, availability: index === 0 ? 'unavailable' : 'available', quantity: index === 0 ? 0 : 10, unitPrice: '2.10' })) });
+  await decideSupplierResponse({ orderId: lifecycleOrder.id, requestId: lifecycleRequest.id, actorId: buyer.id, action: 'accept' });
+  assert.equal(await ProductLifecyclePurchase.count({ where: { orderId: lifecycleOrder.id } }), 0);
+  assert.equal((await ProcurementListItem.findOne({ where: { procurementListId: list.id } })).orderItemId, null);
+  const linkSupplier = await Supplier.create({ name: 'Поставщик по ссылке', address: 'Тестовый ряд', phone: '77000000001', whatsapp: '77000000001' });
+  const linkOrder = await Order.create({ orderNumber: 'LINK-TEST', supplierId: linkSupplier.id, createdBy: buyer.id, totalAmount: '21.00' });
+  await OrderItem.create({ orderId: linkOrder.id, productId: products[0].id, quantity: 10, priceAtPurchase: '2.10', totalPrice: '21.00' });
+  process.env.CLIENT_URL = 'invalid-url';
+  await http(`/orders/${linkOrder.id}/send-whatsapp`, { method: 'POST', body: {}, status: 500 });
+  assert.equal(await SupplierOrderRequest.count({ where: { orderId: linkOrder.id } }), 0);
+  assert.equal(await SupplierPortalAccount.count({ where: { supplierId: linkSupplier.id } }), 0);
+  assert.equal((await linkOrder.reload()).status, 'Создана');
+  process.env.CLIENT_URL = 'https://crm.example.test';
+  const sent = await http(`/orders/${linkOrder.id}/send-whatsapp`, { method: 'POST', body: { customMessage: 'Тестовый текст сообщения' } });
+  assert.ok(sent.portalAccessUrl, 'WhatsApp message must include a passwordless supplier URL');
+  assert.ok(sent.message.startsWith('Тестовый текст сообщения'));
+  assert.ok(sent.message.includes(sent.portalAccessUrl));
+  assert.equal(new URL(sent.deepLink).searchParams.get('text'), sent.message);
+  const linkAccount = await SupplierPortalAccount.findOne({ where: { supplierId: linkSupplier.id } });
+  assert.equal(linkAccount.login, null);
+  assert.equal(linkAccount.passwordHash, null);
+  const link = new URL(sent.portalAccessUrl);
+  const fragment = new URLSearchParams(link.hash.slice(1));
+  assert.equal(fragment.get('order'), String(linkOrder.id));
+  const linkSession = await http('/supplier-portal/auth/link', { method: 'POST', body: { key: fragment.get('key') } });
+  assert.equal(jwt.decode(linkSession.token).exp, undefined);
+  assert.equal((await http(`/supplier-portal/orders/${linkOrder.id}`, { token: linkSession.token })).requests.length, 1);
+  await http(`/supplier-portal/orders/${order.id}`, { token: linkSession.token, status: 404 });
+  await http('/orders', { token: linkSession.token, status: 401 });
+  const resent = await http(`/orders/${linkOrder.id}/send-whatsapp`, { method: 'POST', body: {} });
+  assert.equal(resent.portalAccessUrl, sent.portalAccessUrl);
+  assert.equal(await SupplierOrderRequest.count({ where: { orderId: linkOrder.id } }), 1);
+  assert.equal((await http(`/orders/${linkOrder.id}/supplier-requests`)).accessUrl, sent.portalAccessUrl);
+  assert.equal((await http(`/orders/${linkOrder.id}/supplier-requests`, { token: collectorToken })).accessUrl, null);
+  await suppliers[1].update({ whatsapp: '77000000022' });
+  const raceOrder = await Order.create({ orderNumber: 'LINK-RACE', supplierId: linkSupplier.id, createdBy: buyer.id, totalAmount: '21.00' });
+  await OrderItem.create({ orderId: raceOrder.id, productId: products[0].id, quantity: 10, priceAtPurchase: '2.10', totalPrice: '21.00' });
+  const originalFindOne = Order.findOne;
+  let raceEdited = false;
+  Order.findOne = async function (options) {
+    const result = await originalFindOne.call(this, options);
+    if (!raceEdited && !options.transaction && Number(options.where?.id) === raceOrder.id && options.include?.some((include) => include.as === 'items')) {
+      raceEdited = true;
+      await Order.update({ supplierId: suppliers[1].id, totalAmount: '6.30' }, { where: { id: raceOrder.id } });
+      await OrderItem.update({ productId: products[1].id, quantity: 3, totalPrice: '6.30' }, { where: { orderId: raceOrder.id } });
+    }
+    return result;
+  };
+  let raceSent;
+  try { raceSent = await http(`/orders/${raceOrder.id}/send-whatsapp`, { method: 'POST', body: {} }); }
+  finally { Order.findOne = originalFindOne; }
+  assert.equal(raceEdited, true);
+  assert.equal(new URL(raceSent.deepLink).pathname.replace(/\D/g, ''), '77000000022');
+  assert.ok(raceSent.message.includes(products[1].name));
+  assert.equal(raceSent.message.includes(products[0].name), false);
+  const raceKey = new URLSearchParams(new URL(raceSent.portalAccessUrl).hash.slice(1)).get('key');
+  assert.equal(jwt.decode(raceKey).supplierId, suppliers[1].id);
+  const readOnlyMessage = await http(`/orders/${linkOrder.id}/whatsapp-message`, { token: collectorToken });
+  assert.equal(readOnlyMessage.portalAccessUrl, null);
+  assert.equal(readOnlyMessage.message.includes('/supplier/access#'), false);
+  const linkRequest = await SupplierOrderRequest.findOne({ where: { orderId: linkOrder.id } });
+  await http(`/supplier-portal/orders/${linkOrder.id}/responses`, { token: linkSession.token, method: 'POST', body: {
+    requestId: linkRequest.id, items: linkRequest.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'available', quantity: item.quantity, unitPrice: item.unitPrice })),
+  } });
+  await http(`/orders/${linkOrder.id}/send-whatsapp`, { method: 'POST', body: {}, status: 409 });
+  assert.equal((await linkRequest.reload()).status, 'awaiting_buyer');
+  await assert.rejects(passwordlessMigration.down(sequelize.getQueryInterface()), /существуют кабинеты/);
+  await http(`/suppliers/${suppliers[0].id}/portal-account`, { method: 'PUT', token: adminToken, body: { login: 'supplier-a', password: 'newpassword123', isActive: true } });
+  await http('/supplier-portal/me', { token: supplierSession.token, status: 401 });
+  await http(`/suppliers/${suppliers[0].id}/portal-account`, { method: 'PUT', token: adminToken, body: { login: 'supplier-a', isActive: false } });
+  await http('/supplier-portal/auth/login', { method: 'POST', body: { login: 'supplier-a', password: 'newpassword123' }, status: 401 });
+  console.log('Supplier portal integration passed: migration up/down, access isolation and reassignment, concurrent publish/submit/accept, payment/collection/cancel races, API guards, duplicate variation substitutions, warehouse receipt, rollback, lifecycle release, stale responses, session revocation');
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
+  await sequelize.close();
+});

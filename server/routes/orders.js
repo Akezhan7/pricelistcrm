@@ -4,8 +4,13 @@ const { body, param, query, validationResult } = require('express-validator');
 const { auth } = require('../middleware/auth');
 const checkRole = require('../middleware/checkRole');
 const orderController = require('../controllers/orderController');
+const supplierApproval = require('../controllers/supplierOrderApprovalController');
 const { ORDER_STATUSES } = require('../services/orderStatusPolicyService');
 const { removeUploadedFile, uploadReceiptFile } = require('../middleware/upload');
+
+router.get('/:id/supplier-requests', auth, supplierApproval.history);
+router.post('/:id/supplier-requests', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.publish);
+router.post('/:id/supplier-requests/:requestId/decision', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.decide);
 
 const handleValidationErrors = (req, res, next) => {
   const errors = validationResult(req);

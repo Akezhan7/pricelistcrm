@@ -2,6 +2,7 @@ import api from '../utils/api';
 import type {
   ApiResponse,
   Product,
+  ProductVariation,
   ProductLifecyclePurchase,
   ProductLaunchFlags,
   ProductDumping,
@@ -129,6 +130,12 @@ class ProductsApi {
     }
 
     return response.data.data.product;
+  }
+
+  async getProductVariations(id: number): Promise<ProductVariation[]> {
+    const response = await api.get<ApiResponse<{ variations: ProductVariation[] }>>(`${this.baseUrl}/${id}/variations`);
+    if (!response.data.success || !response.data.data) throw new Error(response.data.message || 'Не удалось загрузить вариации товара');
+    return response.data.data.variations;
   }
 
   async linkProductToSupplier(productId: number, data: LinkProductSupplierDto): Promise<void> {

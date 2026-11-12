@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { SupplierProductsPanel } from '../components/SupplierProductsPanel';
+import { SupplierPortalAccountPanel } from '../components/SupplierPortalAccountPanel';
 import { SupplierFinanceModal } from '../components/SupplierFinanceModal';
 import { ReconciliationModal } from '../components/ReconciliationModal';
 import { useAuth } from '../context/AuthContext';
@@ -344,6 +345,7 @@ export const SupplierDetailsPage: React.FC = () => {
           {/* Sidebar — supplier info */}
           <aside className="w-full lg:w-[270px] shrink-0 order-1 lg:order-2 lg:sticky lg:top-4 lg:self-start">
             {sidebarContent}
+            {user?.role === 'admin' && <SupplierPortalAccountPanel supplierId={supplier.id} />}
           </aside>
         </div>
       </div>

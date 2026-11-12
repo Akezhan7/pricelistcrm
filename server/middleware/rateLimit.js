@@ -25,6 +25,9 @@ function getRateLimitKey(req) {
   if (token && process.env.JWT_SECRET) {
     try {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      if (decoded?.purpose === 'supplier_portal' && decoded.supplierAccountId) {
+        return `supplier:${decoded.supplierAccountId}`;
+      }
       if (decoded?.id) {
         return `user:${decoded.id}`;
       }
@@ -37,7 +40,9 @@ function getRateLimitKey(req) {
 }
 
 function getAuthRateLimitKey(req) {
-  const email = typeof req.body?.email === 'string'
+  const email = typeof req.body?.login === 'string'
+    ? `supplier:${req.body.login.trim().toLowerCase()}`
+    : typeof req.body?.email === 'string'
     ? req.body.email.trim().toLowerCase()
     : 'unknown';
 

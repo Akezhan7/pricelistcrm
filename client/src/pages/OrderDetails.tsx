@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Layout } from '../components/Layout';
+import { ProcurementProductThumbnail } from '../components/ProcurementProductThumbnail';
+import { SupplierOrderApprovalPanel, SupplierApprovalGate } from '../components/SupplierOrderApprovalPanel';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import ordersApi from '../services/ordersApi';
@@ -115,6 +117,7 @@ const OrderDetails: React.FC = () => {
   const canAssignCollector = user?.role === 'admin' || user?.role === 'purchase_manager' || user?.role === 'warehouse_operator';
 
   const [order, setOrder] = useState<Order | null>(null);
+  const [approvalGate, setApprovalGate] = useState<SupplierApprovalGate>({ editBlocked: false, advanceBlocked: false, whatsappBlocked: false });
   const [statusOptions, setStatusOptions] = useState<OrderStatusOptions | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -287,9 +290,10 @@ const OrderDetails: React.FC = () => {
       setWhatsappLoading(true);
       const response = await ordersApi.sendToWhatsApp(order.id);
       window.open(response.deepLink, '_blank');
+      await loadOrder();
     } catch (error: any) {
       console.error('Ошибка генерации WhatsApp сообщения:', error);
-      toast.error('Ошибка при создании WhatsApp сообщения');
+      toast.error(error.message || 'Ошибка при создании WhatsApp сообщения');
     } finally {
       setWhatsappLoading(false);
     }
@@ -362,7 +366,7 @@ const OrderDetails: React.FC = () => {
 
     const actions: HeaderAction[] = [];
 
-    if (canEditOrders && order.status === 'Создана' && order.supplier?.whatsapp) {
+    if (canEditOrders && ['Создана', 'Отправлена поставщику'].includes(order.status) && order.supplier?.whatsapp) {
       actions.push({
         key: 'whatsapp',
         label: 'WhatsApp',
@@ -487,7 +491,10 @@ const OrderDetails: React.FC = () => {
       variant: 'outline',
     });
 
-    return actions;
+    return actions.map((action) => ({ ...action, disabled: action.disabled ||
+      (action.key === 'whatsapp' && approvalGate.whatsappBlocked) ||
+      (['edit', 'delete', 'confirm', 'partial'].includes(action.key) && approvalGate.editBlocked) ||
+      (['status', 'payment', 'collector', 'warehouse-receipt'].includes(action.key) && approvalGate.advanceBlocked) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     order,
@@ -502,6 +509,7 @@ const OrderDetails: React.FC = () => {
     navigate,
     showCollectorAssign,
     settlementLoading,
+    approvalGate,
   ]);
 
   const primaryActions = headerActions.filter((a) => a.primary);
@@ -693,6 +701,8 @@ const OrderDetails: React.FC = () => {
           </Card>
         </div>
 
+        {order.type !== 'return' && <SupplierOrderApprovalPanel order={order} onChanged={loadOrder} onStateChange={setApprovalGate} />}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:gap-6">
         {/* Основная информация */}
         <div className="lg:col-span-2 space-y-5 lg:space-y-6">
@@ -773,19 +783,24 @@ const OrderDetails: React.FC = () => {
                   {order.items?.map((item) => (
                     <TableRow key={item.id}>
                       <TableCell className="whitespace-normal min-w-[12rem]">
-                        <div className="font-medium text-brand-black">{item.product?.name}</div>
-                        <div className="text-sm text-text-muted">{item.product?.article}</div>
-                        {item.variation && (
-                          <Badge variant="info" className="mt-1.5 gap-1">
-                            {item.variation.name}: <span className="font-semibold">{item.variation.value}</span>
-                            {item.variation.sku && (
-                              <span className="opacity-75">({item.variation.sku})</span>
+                        <div className="flex items-start gap-3">
+                          {item.product && <ProcurementProductThumbnail product={item.product} />}
+                          <div className="min-w-0">
+                            <div className="font-medium text-brand-black">{item.product?.name}</div>
+                            <div className="text-sm text-text-muted">{item.product?.article}</div>
+                            {item.variation && (
+                              <Badge variant="info" className="mt-1.5 gap-1">
+                                {item.variation.name}: <span className="font-semibold">{item.variation.value}</span>
+                                {item.variation.sku && (
+                                  <span className="opacity-75">({item.variation.sku})</span>
+                                )}
+                              </Badge>
                             )}
-                          </Badge>
-                        )}
-                        {item.notes && (
-                          <div className="text-sm text-text-muted mt-1 italic">{item.notes}</div>
-                        )}
+                            {item.notes && (
+                              <div className="text-sm text-text-muted mt-1 italic">{item.notes}</div>
+                            )}
+                          </div>
+                        </div>
                       </TableCell>
                       <TableCell className="text-right font-medium text-brand-black">
                         <div>{item.quantity}</div>
@@ -838,11 +853,14 @@ const OrderDetails: React.FC = () => {
                       key={item.id}
                       className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-3 bg-brand-white rounded-card border border-border"
                     >
-                      <div className="flex-1 min-w-0">
-                        <div className="font-medium text-brand-black">
-                          {item.product.internalName || item.product.name}
+                      <div className="flex flex-1 min-w-0 items-center gap-3">
+                        <ProcurementProductThumbnail product={item.product} />
+                        <div className="min-w-0">
+                          <div className="font-medium text-brand-black">
+                            {item.product.internalName || item.product.name}
+                          </div>
+                          <div className="text-sm text-text-muted">Запрошено: {item.quantity} шт</div>
                         </div>
-                        <div className="text-sm text-text-muted">Запрошено: {item.quantity} шт</div>
                       </div>
                       <div className="flex items-center gap-2">
                         <label className="text-sm text-text-muted whitespace-nowrap">Подтверждено:</label>

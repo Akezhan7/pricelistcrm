@@ -44,7 +44,7 @@ const buildReceiptItems = (order: Order): ReceiptItem[] =>
   order.items?.map((item) => ({
     orderItemId: item.id,
     productId: item.product?.id || item.productId,
-    productName: item.product?.internalName || item.product?.name || 'Неизвестный товар',
+    productName: `${item.product?.internalName || item.product?.name || 'Неизвестный товар'}${item.variation ? ` · ${item.variation.name}: ${item.variation.value}${item.variation.sku ? ` · ${item.variation.sku}` : ''}` : ''}`,
     expectedQuantity: item.quantity,
     receivedQuantity: item.quantity,
     notes: '',

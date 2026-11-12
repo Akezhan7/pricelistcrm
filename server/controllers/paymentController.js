@@ -1,3 +1,4 @@
+const { lockAndCheckOrder } = require('../services/supplierOrderApprovalService');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const { Payment, Order, Supplier, User, SupplierBalanceAdjustment } = require('../models');
@@ -302,7 +303,8 @@ const createPayment = async (req, res) => {
           id: { [Op.in]: orderIds },
           supplierId,
           isActive: true
-        }
+        },
+        order: [['id', 'ASC']], transaction, lock: true,
       });
 
       if (orders.length !== orderIds.length) {
@@ -315,6 +317,7 @@ const createPayment = async (req, res) => {
         });
       }
 
+      for (const order of orders) await lockAndCheckOrder(order, transaction, 'payment');
       validOrderIds = orders.map(order => order.id);
     }
 
@@ -334,7 +337,7 @@ const createPayment = async (req, res) => {
     if (validOrderIds.length > 0) {
       const orders = await Order.findAll({
         where: { id: { [Op.in]: validOrderIds } },
-        transaction
+        order: [['id', 'ASC']], transaction, lock: true
       });
 
       let remainingAmount = paymentAmount;
@@ -373,6 +376,8 @@ const createPayment = async (req, res) => {
       const processedOrderIds = [];
 
       for (const order of unpaidOrders) {
+        try { await lockAndCheckOrder(order, transaction, 'payment'); }
+        catch (error) { if (error.code === 'SUPPLIER_APPROVAL_REQUIRED') continue; throw error; }
         if (remainingAmount <= 0) break;
 
         const orderTotal = parseFloat(order.totalAmount);
@@ -429,9 +434,9 @@ const createPayment = async (req, res) => {
       await transaction.rollback();
     }
     console.error('Ошибка создания платежа:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка создания платежа',
+      message: error.statusCode ? error.message : 'Ошибка создания платежа',
       error: error.message
     });
   }
@@ -550,6 +555,7 @@ const updatePayment = async (req, res) => {
       const supplierId = payment.supplierId;
       
       // Сброс оплат для всех заказов поставщика
+      await Order.findAll({ where: { supplierId: payment.supplierId }, order: [['id', 'ASC']], transaction, lock: true });
       await Order.update(
         { paidAmount: 0, paymentStatus: 'Не оплачено' },
         { 
@@ -581,6 +587,8 @@ const updatePayment = async (req, res) => {
         const processedOrderIds = [];
 
         for (const order of unpaidOrders) {
+          try { await lockAndCheckOrder(order, transaction, 'payment'); }
+          catch (error) { if (error.code === 'SUPPLIER_APPROVAL_REQUIRED') continue; throw error; }
           if (remainingAmount <= 0) break;
 
           const orderTotal = parseFloat(order.totalAmount);
@@ -636,9 +644,9 @@ const updatePayment = async (req, res) => {
   } catch (error) {
     await transaction.rollback();
     console.error('Ошибка обновления платежа:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка обновления платежа',
+      message: error.statusCode ? error.message : 'Ошибка обновления платежа',
       error: error.message
     });
   }
@@ -670,6 +678,7 @@ const deletePayment = async (req, res) => {
     await payment.destroy({ transaction });
 
     // Пересчет оплат для всех заказов поставщика после удаления платежа
+    await Order.findAll({ where: { supplierId: payment.supplierId }, order: [['id', 'ASC']], transaction, lock: true });
     await Order.update(
       { paidAmount: 0, paymentStatus: 'Не оплачено' },
       { 
@@ -700,6 +709,8 @@ const deletePayment = async (req, res) => {
       const processedOrderIds = [];
 
       for (const order of unpaidOrders) {
+        try { await lockAndCheckOrder(order, transaction, 'payment'); }
+        catch (error) { if (error.code === 'SUPPLIER_APPROVAL_REQUIRED') continue; throw error; }
         if (remainingAmount <= 0) break;
 
         const orderTotal = parseFloat(order.totalAmount);
@@ -736,9 +747,9 @@ const deletePayment = async (req, res) => {
   } catch (error) {
     await transaction.rollback();
     console.error('Ошибка удаления платежа:', error);
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Ошибка удаления платежа',
+      message: error.statusCode ? error.message : 'Ошибка удаления платежа',
       error: error.message
     });
   }

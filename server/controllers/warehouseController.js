@@ -1,8 +1,10 @@
+const { assertOrderSupplierApproval } = require('../services/supplierOrderApprovalService');
 const sequelize = require('../config/database');
 const {
   Order,
   OrderItem,
   Product,
+  ProductVariation,
   Supplier,
   User,
   WarehouseReceipt,
@@ -63,6 +65,7 @@ const getPendingReceipts = async (req, res) => {
               as: 'product',
               attributes: ['id', 'name', 'internalName', 'article', 'currentStock', 'minStock'],
             },
+            { model: ProductVariation, as: 'variation', attributes: ['id', 'name', 'value', 'sku'] },
           ],
         },
         {
@@ -139,6 +142,7 @@ const receiveOrder = async (req, res) => {
       throw error;
     }
 
+    await assertOrderSupplierApproval({ order, transaction });
     assertOrderHasSupplier(order);
     if (!canReceiveAtWarehouse(order.status, req.user.role)) {
       const error = new Error(`Заявку в статусе «${order.status}» нельзя принять на склад`);

@@ -39,6 +39,8 @@ const EmployeeTaskAssignee = require('./EmployeeTaskAssignee');
 const EmployeeTaskAttachment = require('./EmployeeTaskAttachment');
 const ProcurementList = require('./ProcurementList');
 const ProcurementListItem = require('./ProcurementListItem');
+const SupplierPortalAccount = require('./SupplierPortalAccount');
+const SupplierOrderRequest = require('./SupplierOrderRequest');
 
 // Импортируем связи (все связи определены в associations.js)
 require('./associations');
@@ -84,4 +86,6 @@ module.exports = {
   EmployeeTaskAttachment,
   ProcurementList,
   ProcurementListItem,
+  SupplierPortalAccount,
+  SupplierOrderRequest,
 };

@@ -13,6 +13,9 @@ const auth = async (req, res, next) => {
     }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (decoded.purpose || !Number.isInteger(decoded.id)) {
+      return res.status(401).json({ success: false, message: 'Недействительный токен сотрудника' });
+    }
     const user = await User.findByPk(decoded.id);
 
     if (!user || !user.isActive) {

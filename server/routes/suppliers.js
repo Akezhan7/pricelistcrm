@@ -14,6 +14,10 @@ const {
 } = require('../controllers/supplierController');
 
 const router = express.Router();
+const portalController = require('../controllers/supplierPortalController');
+
+router.get('/:id/portal-account', auth, requireRole('admin'), portalController.getAccount);
+router.put('/:id/portal-account', auth, requireRole('admin'), portalController.saveAccount);
 
 // Валидаторы
 const supplierValidation = [

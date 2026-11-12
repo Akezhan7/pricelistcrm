@@ -28,6 +28,12 @@ import { PriceListPage } from './pages/PriceListPage';
 import { ProcurementListPage } from './pages/ProcurementListPage';
 import { OrderDraftProvider } from './context/OrderDraftContext';
 import CreateOrderModal from './components/CreateOrderModal';
+import { SupplierPortalAuthProvider } from './context/SupplierPortalAuthContext';
+import { SupplierPortalLogin } from './pages/SupplierPortalLogin';
+import { SupplierPortalAccess } from './pages/SupplierPortalAccess';
+import { SupplierPortalOrders } from './pages/SupplierPortalOrders';
+import { SupplierPortalOrderDetails } from './pages/SupplierPortalOrderDetails';
+import { SupplierPortalInfoPage } from './pages/SupplierPortalInfoPage';
 
 /** Уже авторизован — уходим с /login, сохраняя целевой URL после редиректа с защищённой страницы */
 const RedirectIfAuthenticated: React.FC = () => {
@@ -235,23 +241,34 @@ const AppRoutes: React.FC = () => {
   );
 };
 
-function App() {
+function ApplicationSurface() {
+  const location = useLocation();
+  if (/^\/supplier(?:\/|$)/.test(location.pathname)) {
+    return <SupplierPortalAuthProvider><Routes>
+      <Route path="/supplier/login" element={<SupplierPortalLogin />} />
+      <Route path="/supplier/access" element={<SupplierPortalAccess />} />
+      <Route path="/supplier/orders" element={<SupplierPortalOrders />} />
+      <Route path="/supplier/orders/:id" element={<SupplierPortalOrderDetails />} />
+      <Route path="/supplier/catalog" element={<SupplierPortalInfoPage section="catalog" />} />
+      <Route path="/supplier/documents" element={<SupplierPortalInfoPage section="documents" />} />
+      <Route path="/supplier/help" element={<SupplierPortalInfoPage section="help" />} />
+      <Route path="*" element={<Navigate to="/supplier/orders" replace />} />
+    </Routes></SupplierPortalAuthProvider>;
+  }
   return (
     <AuthProvider>
-      <ToastProvider>
-        <ConfirmDialogProvider>
-          <UIProvider>
-            <Router>
-              <OrderDraftProvider>
-                <AppRoutes />
-                <CreateOrderModal />
-              </OrderDraftProvider>
-            </Router>
-          </UIProvider>
-        </ConfirmDialogProvider>
-      </ToastProvider>
+      <UIProvider>
+        <OrderDraftProvider>
+          <AppRoutes />
+          <CreateOrderModal />
+        </OrderDraftProvider>
+      </UIProvider>
     </AuthProvider>
   );
+}
+
+function App() {
+  return <ToastProvider><ConfirmDialogProvider><Router><ApplicationSurface /></Router></ConfirmDialogProvider></ToastProvider>;
 }
 
 export default App;

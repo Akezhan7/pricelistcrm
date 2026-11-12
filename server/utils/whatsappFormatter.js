@@ -383,7 +383,13 @@ function formatStockSummary(products) {
   return summary;
 }
 
+function appendSupplierPortalLink(message, accessUrl) {
+  if (!accessUrl || message.includes(accessUrl)) return message;
+  return `${message}\n\nПроверьте и подтвердите заявку в личном кабинете:\n${accessUrl}`;
+}
+
 module.exports = {
+  appendSupplierPortalLink,
   cleanPhoneNumber,
   formatOrderMessage,
   generateWhatsAppLink,

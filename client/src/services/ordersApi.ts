@@ -1,4 +1,5 @@
 import api from '../utils/api';
+import type { SupplierApprovalHistory, SupplierDecision, SupplierRequest } from '../types/supplierPortal';
 import type {
   Order,
   OrdersResponse,
@@ -14,6 +15,24 @@ import type {
 
 class OrdersApi {
   private baseUrl = '/orders';
+
+  async getSupplierRequests(id: number): Promise<SupplierApprovalHistory> {
+    const response = await api.get<ApiResponse<SupplierApprovalHistory>>(`${this.baseUrl}/${id}/supplier-requests`);
+    if (!response.data.success || !response.data.data) throw new Error(response.data.message || 'Не удалось загрузить согласование');
+    return response.data.data;
+  }
+
+  async publishSupplierRequest(id: number, publicComment: string): Promise<SupplierRequest> {
+    const response = await api.post<ApiResponse<SupplierRequest>>(`${this.baseUrl}/${id}/supplier-requests`, { publicComment });
+    if (!response.data.success || !response.data.data) throw new Error(response.data.message || 'Не удалось опубликовать заявку');
+    return response.data.data;
+  }
+
+  async decideSupplierRequest(id: number, requestId: number, decision: SupplierDecision): Promise<SupplierRequest> {
+    const response = await api.post<ApiResponse<SupplierRequest>>(`${this.baseUrl}/${id}/supplier-requests/${requestId}/decision`, decision);
+    if (!response.data.success || !response.data.data) throw new Error(response.data.message || 'Не удалось сохранить решение');
+    return response.data.data;
+  }
 
   async getOrders(filters?: OrderFilters): Promise<OrdersResponse> {
     const params = new URLSearchParams();

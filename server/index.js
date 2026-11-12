@@ -90,6 +90,8 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 app.use('/api/auth/login', authLimiter);
+app.use('/api/supplier-portal/auth/login', authLimiter);
+app.use('/api/supplier-portal/auth/link', authLimiter);
 app.use('/api/auth/register', authLimiter);
 
 // Дополнительная обработка preflight запросов
@@ -159,6 +161,7 @@ app.use('/api/export', exportRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/procurement-lists', procurementListRoutes);
+app.use('/api/supplier-portal', require('./routes/supplierPortal'));
 
 // Базовый маршрут
 app.get('/api', (req, res) => {

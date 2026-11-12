@@ -1,4 +1,6 @@
-const { CollectorTask, Order, OrderItem, Product, Supplier, User } = require('../models');
+const sequelize = require('../config/database');
+const { assertOrderSupplierApproval } = require('../services/supplierOrderApprovalService');
+const { CollectorTask, Order, OrderItem, Product, ProductVariation, Supplier, User } = require('../models');
 const { Op } = require('sequelize');
 const { assertOrderHasSupplier } = require('../services/orderSupplierPolicyService');
 const { assertOrderWorkflowOpen } = require('../services/orderStatusPolicyService');
@@ -42,6 +44,7 @@ const getMyTasks = async (req, res) => {
                   as: 'product',
                   attributes: ['id', 'name', 'internalName', 'article'],
                 },
+                { model: ProductVariation, as: 'variation', attributes: ['id', 'name', 'value', 'sku'] },
               ],
             },
           ],
@@ -123,6 +126,7 @@ const getTaskById = async (req, res) => {
                   as: 'product',
                   attributes: ['id', 'name', 'internalName', 'article', 'image'],
                 },
+                { model: ProductVariation, as: 'variation', attributes: ['id', 'name', 'value', 'sku'] },
               ],
             },
           ],
@@ -160,132 +164,46 @@ const getTaskById = async (req, res) => {
  * Начать выполнение задания
  * PUT /api/collector/tasks/:id/start
  */
+async function changeCollectorTask(req, complete) {
+  const taskRef = await CollectorTask.findOne({ where: { id: req.params.id, assignedTo: req.user.id } });
+  if (!taskRef) throw Object.assign(new Error('Задание не найдено'), { statusCode: 404 });
+  return sequelize.transaction(async (transaction) => {
+    const order = await Order.findByPk(taskRef.orderId, { transaction, lock: true });
+    if (!order || !order.isActive) throw Object.assign(new Error('Заявка не найдена'), { statusCode: 404 });
+    await assertOrderSupplierApproval({ order, transaction });
+    assertOrderHasSupplier(order);
+    assertOrderWorkflowOpen(order);
+    const task = await CollectorTask.findOne({ where: { id: taskRef.id, assignedTo: req.user.id }, transaction, lock: true });
+    if (!task || (complete ? task.status === 'completed' : task.status !== 'pending')) {
+      throw Object.assign(new Error(complete ? 'Задание уже завершено' : 'Задание уже начато или завершено'), { statusCode: 400 });
+    }
+    await task.update(complete ? {
+      status: 'completed', isCollected: true, collectedAt: new Date(), notes: req.body.notes || task.notes,
+    } : { status: 'in_progress' }, { transaction });
+    if (complete) await order.update({ status: 'Забрана' }, { transaction });
+    return task;
+  });
+}
+
 const startTask = async (req, res) => {
   try {
-    const { id } = req.params;
-
-    const task = await CollectorTask.findOne({
-      where: {
-        id,
-        assignedTo: req.user.id,
-      },
-    });
-
-    if (!task) {
-      return res.status(404).json({
-        success: false,
-        message: 'Задание не найдено',
-      });
-    }
-
-    if (task.status !== 'pending') {
-      return res.status(400).json({
-        success: false,
-        message: 'Задание уже начато или завершено',
-      });
-    }
-
-    await task.update({
-      status: 'in_progress',
-    });
-
-    res.json({
-      success: true,
-      message: 'Задание начато',
-      data: { task },
-    });
+    res.json({ success: true, message: 'Задание начато', data: { task: await changeCollectorTask(req, false) } });
   } catch (error) {
-    console.error('Ошибка начала выполнения задания:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка начала выполнения задания',
-      error: error.message,
-    });
+    if (!error.statusCode) console.error('Ошибка начала выполнения задания:', error);
+    res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : 'Ошибка начала выполнения задания' });
   }
 };
 
-/**
- * Завершить выполнение задания (товар собран)
- * PUT /api/collector/tasks/:id/complete
- */
 const completeTask = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { notes } = req.body;
-
-    const task = await CollectorTask.findOne({
-      where: {
-        id,
-        assignedTo: req.user.id,
-      },
-      include: [
-        {
-          model: Order,
-          as: 'order',
-        },
-      ],
-    });
-
-    if (!task) {
-      return res.status(404).json({
-        success: false,
-        message: 'Задание не найдено',
-      });
-    }
-
-    if (task.status === 'completed') {
-      return res.status(400).json({
-        success: false,
-        message: 'Задание уже завершено',
-      });
-    }
-
-    try {
-      assertOrderHasSupplier(task.order);
-      assertOrderWorkflowOpen(task.order);
-    } catch (error) {
-      return res.status(error.statusCode || 409).json({
-        success: false,
-        message: error.code === 'ORDER_SUPPLIER_REQUIRED'
-          ? 'Сначала назначьте поставщика заявке'
-          : 'Закрытую или отменённую заявку нельзя завершить повторно',
-        code: error.code,
-      });
-    }
-
-    await task.update({
-      status: 'completed',
-      isCollected: true,
-      collectedAt: new Date(),
-      notes: notes || task.notes,
-    });
-
-    // Обновляем статус заявки на "Забрана"
-    if (task.order) {
-      await task.order.update({
-        status: 'Забрана',
-      });
-    }
-
-    res.json({
-      success: true,
-      message: 'Задание успешно завершено',
-      data: { task },
-    });
+    res.json({ success: true, message: 'Задание успешно завершено', data: { task: await changeCollectorTask(req, true) } });
   } catch (error) {
-    console.error('Ошибка завершения задания:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка завершения задания',
-      error: error.message,
-    });
+    if (!error.statusCode) console.error('Ошибка завершения задания:', error);
+    res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : 'Ошибка завершения задания' });
   }
 };
 
-/**
- * Добавить заметку к заданию
- * PATCH /api/collector/tasks/:id/notes
- */
+/** Добавить заметку сборщика. */
 const addNotes = async (req, res) => {
   try {
     const { id } = req.params;
