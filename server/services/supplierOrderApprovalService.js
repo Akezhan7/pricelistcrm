@@ -189,6 +189,7 @@ async function publishSupplierRequest({ orderId, actorId, publicComment = '', tr
 
 async function submitSupplierResponse({ orderId, requestId, supplierAccountId, supplierId, items }) {
   const { SupplierOrderRequest, SupplierPortalAccount, Supplier } = require('../models');
+  const { queueSupplierResponseNotification } = require('./supplierResponseNotifications');
   return lockedOrder(orderId, async (order, transaction) => {
     const account = await SupplierPortalAccount.findByPk(supplierAccountId, { transaction });
     const supplier = account && await Supplier.findByPk(account.supplierId, { transaction });
@@ -207,6 +208,7 @@ async function submitSupplierResponse({ orderId, requestId, supplierAccountId, s
     if (hashSnapshot(current) !== request.contentHash) throw portalError(409, 'Заявка изменена. Запросите новую редакцию');
     await request.update({ responseSnapshot: response, respondedBy: supplierAccountId,
       respondedAt: new Date(), status: 'awaiting_buyer' }, { transaction });
+    await queueSupplierResponseNotification({ request, supplier, response, transaction });
     return request;
   });
 }

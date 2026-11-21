@@ -5,22 +5,28 @@ if (process.env.DB_NAME !== 'crm_supplier_portal_test' || process.env.DB_HOST !=
 }
 process.env.JWT_SECRET = 'supplier-portal-integration-test';
 process.env.CLIENT_URL = 'https://crm.example.test';
+process.env.KASPIBOT_CRM_TOKEN = 'integration-test-service-token';
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { sequelize, User, Supplier, Product, Order, OrderItem, SupplierOrderRequest, SupplierPortalAccount,
   OrderCorrection, ProductLifecyclePurchase, ProcurementList, ProcurementListItem, CollectorTask, ProductVariation } = require('../models');
 const migration = require('../migrations/20261109000000-create-supplier-portal');
 const passwordlessMigration = require('../migrations/20261111000000-allow-passwordless-supplier-accounts');
+const notificationsMigration = require('../migrations/20261121000000-create-supplier-response-notifications');
+const { startNotificationApi } = require('../services/supplierResponseNotificationApi');
 const { publishSupplierRequest, submitSupplierResponse, decideSupplierResponse } = require('../services/supplierOrderApprovalService');
 let server;
+let notificationServer;
 
 async function main() {
   await sequelize.sync({ force: true });
+  await notificationsMigration.down(sequelize.getQueryInterface());
   await migration.down(sequelize.getQueryInterface());
   await migration.up(sequelize.getQueryInterface());
   await passwordlessMigration.up(sequelize.getQueryInterface());
   await passwordlessMigration.down(sequelize.getQueryInterface());
   await passwordlessMigration.up(sequelize.getQueryInterface());
+  await notificationsMigration.up(sequelize.getQueryInterface());
   const admin = await User.create({ name: 'Тест администратор', email: 'portal-admin@example.test', password: 'test123456', role: 'admin' });
   const buyer = await User.create({ name: 'Тест закупщик', email: 'portal-buyer@example.test', password: 'test123456', role: 'purchase_manager' });
   const collector = await User.create({ name: 'Тест сборщик', email: 'portal-collector@example.test', password: 'test123456', role: 'collector' });
@@ -38,6 +44,10 @@ async function main() {
   const base = `http://127.0.0.1:${server.address().port}/api`;
   const adminToken = jwt.sign({ id: admin.id }, process.env.JWT_SECRET);
   const buyerToken = jwt.sign({ id: buyer.id }, process.env.JWT_SECRET);
+  notificationServer = await startNotificationApi({ token: process.env.KASPIBOT_CRM_TOKEN, port: 0 });
+  assert.equal(notificationServer.address().address, '127.0.0.1');
+  const notificationUrl = `http://127.0.0.1:${notificationServer.address().port}/supplier-responses`;
+  const serviceHeaders = { Authorization: `Bearer ${process.env.KASPIBOT_CRM_TOKEN}`, 'Content-Type': 'application/json' };
   async function http(path, { token = buyerToken, method = 'GET', body, status = 200 } = {}) {
     const response = await fetch(`${base}${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
@@ -73,6 +83,39 @@ async function main() {
     unitPrice: i === 2 ? '2.30' : '2.10', replacementDescription: i === 4 ? 'Хомут 4×350' : '' }));
   const account = await SupplierPortalAccount.findOne({ where: { supplierId: suppliers[0].id } });
   await Promise.all([1, 2].map(() => submitSupplierResponse({ orderId: order.id, requestId: request.id, supplierId: suppliers[0].id, supplierAccountId: account.id, items: rows })));
+  assert.equal((await fetch(notificationUrl, { headers: { Authorization: `Bearer ${buyerToken}` } })).status, 401);
+  assert.equal((await fetch(`${base}/supplier-responses`, { headers: serviceHeaders })).status, 404);
+  const pending = async () => (await (await fetch(notificationUrl, { headers: serviceHeaders })).json()).notifications;
+  const [notification, ...duplicates] = await pending();
+  assert.deepEqual(duplicates, []);
+  assert.equal(notification.orderUrl, `https://crm.example.test/orders/${order.id}`);
+  assert.equal(notification.supplierName, suppliers[0].name);
+  assert.deepEqual(notification.counts, { price: 1, quantity: 1, replacement: 1, unavailable: 1 });
+  assert.deepEqual(notification.priceChanges, [{ name: products[2].name, from: '2.10', to: '2.30' }]);
+  const result = `${notificationUrl}/${notification.id}/result`;
+  assert.equal((await fetch(result, { method: 'POST', headers: serviceHeaders, body: '{"retryAfterSeconds":60}' })).status, 204);
+  assert.deepEqual(await pending(), []);
+  const { SupplierResponseNotification } = require('../models');
+  await SupplierResponseNotification.update({ availableAt: new Date(0) }, { where: { id: notification.id } });
+  assert.equal((await pending())[0].id, notification.id);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await fetch(result, { method: 'POST', headers: serviceHeaders, body: '{}' })).status, 204);
+  }
+  assert.deepEqual(await pending(), []);
+  const atomicOrder = await makeOrder(1);
+  const atomicRequest = await publishSupplierRequest({ orderId: atomicOrder.id, actorId: buyer.id });
+  SupplierResponseNotification.addHook('beforeCreate', 'simulateQueueFailure', () => { throw new Error('queue write failed'); });
+  try {
+    await assert.rejects(submitSupplierResponse({
+      orderId: atomicOrder.id, requestId: atomicRequest.id, supplierId: suppliers[0].id,
+      supplierAccountId: account.id,
+      items: [{ orderItemId: atomicRequest.requestSnapshot.items[0].orderItemId, availability: 'available', quantity: 10, unitPrice: '2.10' }],
+    }), /queue write failed/);
+    assert.equal((await atomicRequest.reload()).status, 'awaiting_supplier');
+    assert.equal(atomicRequest.responseSnapshot, null);
+  } finally {
+    SupplierResponseNotification.removeHook('beforeCreate', 'simulateQueueFailure');
+  }
   assert.equal((await order.reload()).totalAmount, '105.00');
   await http(`/orders/${order.id}/status`, { method: 'PATCH', body: { status: 'Подтверждена' }, status: 409 });
   await http(`/orders/${order.id}/confirm`, { method: 'POST', body: {}, status: 409 });
@@ -283,5 +326,6 @@ async function main() {
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
+  if (notificationServer) await new Promise((resolve) => notificationServer.close(resolve));
   await sequelize.close();
 });

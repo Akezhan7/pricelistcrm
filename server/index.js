@@ -6,6 +6,7 @@ const compression = require('compression');
 const path = require('path');
 const { sequelize } = require('./models');
 const { runMigrations } = require('./scripts/runMigrations');
+const { startNotificationApi } = require('./services/supplierResponseNotificationApi');
 const { createApiLimiter, createAuthLimiter } = require('./middleware/rateLimit');
 const { uploadsDir } = require('./middleware/upload');
 
@@ -279,6 +280,19 @@ async function startServer() {
       console.log('✅ Модели синхронизированы (dev mode)');
     }
     
+    const kaspiBotToken = process.env.KASPIBOT_CRM_TOKEN?.trim();
+    let notificationServer;
+    if (kaspiBotToken) {
+      try {
+        const port = Number(process.env.KASPIBOT_CRM_PORT || 5001);
+        if (port < 1) throw new Error('KASPIBOT_CRM_PORT must be positive');
+        notificationServer = await startNotificationApi({ token: kaspiBotToken, port });
+        console.log(`KaspiBot notification API: http://127.0.0.1:${port}`);
+      } catch (error) {
+        console.error('Не удалось запустить API уведомлений KaspiBot:', error.message);
+      }
+    }
+
     // Запуск сервера
     const server = app.listen(PORT, () => {
       console.log('\n🚀 ========================================');
@@ -297,24 +311,25 @@ async function startServer() {
     const gracefulShutdown = async (signal) => {
       console.log(`\n⚠️  Получен сигнал ${signal}, начинается корректное завершение...`);
       
-      server.close(async () => {
-        console.log('✓ HTTP сервер остановлен');
-        
-        try {
-          await sequelize.close();
-          console.log('✓ Соединения с БД закрыты');
-          process.exit(0);
-        } catch (error) {
-          console.error('❌ Ошибка при закрытии БД:', error);
-          process.exit(1);
-        }
-      });
-
       // Принудительное завершение через 10 секунд
       setTimeout(() => {
         console.error('⚠️  Принудительное завершение по таймауту');
         process.exit(1);
       }, 10000);
+
+      await Promise.all([server, notificationServer].filter(Boolean).map(
+        (listener) => new Promise((resolve) => listener.close(resolve))
+      ));
+      console.log('✓ HTTP сервер остановлен');
+
+      try {
+        await sequelize.close();
+        console.log('✓ Соединения с БД закрыты');
+        process.exit(0);
+      } catch (error) {
+        console.error('❌ Ошибка при закрытии БД:', error);
+        process.exit(1);
+      }
     };
 
     process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
