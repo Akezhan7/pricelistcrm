@@ -117,7 +117,10 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
   const comparedRows = responseRows.map((row) => {
     const options = row.priceProductId === null ? [] : priceOptions.get(row.priceProductId) || [];
     const conflictingPrices = options.some((option) => option.proposedPrice !== row.proposedPrice);
-    const override = row.priceProductId === null ? undefined : rememberOverrides[row.priceProductId];
+    const storedOverride = row.priceProductId === null ? undefined : rememberOverrides[row.priceProductId];
+    const override = storedOverride === null || options.some((option) => option.item.orderItemId === storedOverride)
+      ? storedOverride
+      : undefined;
     // The supplier catalog can store only one price per product.
     const selected = override === undefined && !conflictingPrices
       ? options.find((option) => option.priceDelta !== 0)?.item.orderItemId

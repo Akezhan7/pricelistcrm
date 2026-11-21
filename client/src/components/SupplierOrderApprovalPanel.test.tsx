@@ -92,3 +92,32 @@ test('refreshing a new revision clears the replacement selected for the previous
   await screen.findByText('Offer 2');
   expect(screen.getByRole('button', { name: 'Принять ответ' })).toBeDisabled();
 });
+
+test('reconsiders the default price when a conflicting replacement is mapped to a variation', async () => {
+  (ordersApi.getSupplierRequests as jest.Mock).mockResolvedValue({
+    requests: [{ id: 1, revision: 1, status: 'awaiting_buyer',
+      requestSnapshot: { items: [
+        { orderItemId: 11, productId: 9, name: 'Основной товар', quantity: 5, unitPrice: '10.00' },
+        { orderItemId: 12, productId: 2, name: 'Товар на замену', quantity: 5, unitPrice: '10.00' },
+      ] },
+      responseSnapshot: [
+        { orderItemId: 11, availability: 'available', quantity: 5, unitPrice: '12.00' },
+        { orderItemId: 12, availability: 'replacement', quantity: 5, unitPrice: '8.00', replacementDescription: 'Аналог' },
+      ],
+    }], lifecycleItemIds: [], linkedProcurementItemIds: [],
+  });
+  (useProductCatalogSearch as jest.Mock).mockReturnValue({ products: [{ id: 9, name: 'Основной товар', article: 'X' }], loading: false, error: null, hasMore: false });
+  (productsApi.getProductById as jest.Mock).mockResolvedValue({ id: 9, name: 'Основной товар', article: 'X' });
+  (productsApi.getProductVariations as jest.Mock).mockResolvedValue([{ id: 19, name: 'Размер', value: '4×350', isActive: true }]);
+  render(<ConfirmDialogProvider><SupplierOrderApprovalPanel order={{ id: 1, supplierId: 2, status: 'Отправлена поставщику', type: 'purchase', paidAmount: 0 } as Order} onChanged={jest.fn()} onStateChange={jest.fn()} /></ConfirmDialogProvider>);
+  const direct = within(await screen.findByRole('article', { name: 'Основной товар' })).getByRole('checkbox');
+  expect(direct).toBeChecked();
+  const replacement = within(screen.getByRole('article', { name: 'Товар на замену' }));
+  fireEvent.click(replacement.getByRole('button', { name: 'Основной товар · X' }));
+  const replacementPrice = await replacement.findByRole('checkbox');
+  expect(direct).not.toBeChecked();
+  fireEvent.click(replacementPrice);
+  fireEvent.change(replacement.getByRole('combobox', { name: 'Вариация замены' }), { target: { value: '19' } });
+  expect(direct).toBeChecked();
+  expect(replacement.queryByRole('checkbox')).not.toBeInTheDocument();
+});
