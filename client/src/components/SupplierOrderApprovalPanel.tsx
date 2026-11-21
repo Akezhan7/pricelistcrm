@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Input, Select, Spinner, Textarea } from './ui';
+import { Badge, Button, Input, Select, Spinner, Textarea } from './ui';
 import { useAuth } from '../context/AuthContext';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { useProductCatalogSearch } from '../hooks/useProductCatalogSearch';
@@ -9,12 +9,20 @@ import type { Order, Product } from '../types';
 import type { SupplierApprovalHistory, SupplierDecision } from '../types/supplierPortal';
 import { supplierRequestLabels } from '../types/supplierPortal';
 import { formatPriceKZT } from '../utils/format';
+import { cn } from '../utils/cn';
 
 export interface SupplierApprovalGate { editBlocked: boolean; advanceBlocked: boolean; whatsappBlocked: boolean }
 const apiMessage = (error: unknown) => {
   const value = error as { response?: { data?: { message?: string } }; message?: string };
   return value.response?.data?.message || value.message || 'Не удалось выполнить операцию';
 };
+
+function changeTone(delta: number, higherIsBetter: boolean) {
+  if (delta === 0) return 'text-brand-black';
+  return (delta > 0) === higherIsBetter
+    ? 'bg-success-light text-success-dark'
+    : 'bg-danger-light text-danger-dark';
+}
 
 const ReplacementPicker: React.FC<{ itemId: number; disabled: boolean; onChange: (value: { productId: number; productVariationId: number | null } | null) => void }> = ({ itemId, disabled, onChange }) => {
   const [search, setSearch] = useState('');
@@ -52,7 +60,7 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
   const [comment, setComment] = useState('');
   const [reason, setReason] = useState('');
   const [replacements, setReplacements] = useState<NonNullable<SupplierDecision['replacements']>>({});
-  const [remember, setRemember] = useState<number[]>([]);
+  const [rememberOverrides, setRememberOverrides] = useState<Record<number, number | null>>({});
   const [copied, setCopied] = useState(false);
   const loadedRequestId = useRef<number | null>(null);
   const request = history?.requests[0];
@@ -62,7 +70,7 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
     try {
       const next = await ordersApi.getSupplierRequests(order.id);
       const nextId = next.requests[0]?.id ?? null;
-      if (loadedRequestId.current !== nextId) { setReplacements({}); setRemember([]); setReason(''); setCopied(false); }
+      if (loadedRequestId.current !== nextId) { setReplacements({}); setRememberOverrides({}); setReason(''); setCopied(false); }
       loadedRequestId.current = nextId;
       setHistory(next);
     }
@@ -81,9 +89,47 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
   const released = request?.responseSnapshot?.filter((row) => row.availability === 'unavailable' && (history?.linkedProcurementItemIds.includes(row.orderItemId) || history?.lifecycleItemIds.includes(row.orderItemId))) || [];
   const proposedTotal = request?.responseSnapshot?.reduce((sum, row) => sum + (row.availability === 'unavailable' ? 0 : Math.round(Number(row.unitPrice) * 100) * row.quantity), 0);
   const accessUrl = request?.orderId === order.id && request.requestSnapshot.supplierId === order.supplierId ? history?.accessUrl : null;
+  const proposals = new Map(request?.responseSnapshot?.map((row) => [row.orderItemId, row]));
+  const responseRows = request?.requestSnapshot.items.flatMap((item) => {
+    const proposed = proposals.get(item.orderItemId);
+    if (!proposed) return [];
+    const absent = proposed.availability === 'unavailable';
+    const isReplacement = proposed.availability === 'replacement';
+    const replacement = replacements[item.orderItemId];
+    const proposedPrice = Number(proposed.unitPrice);
+    const priceDelta = absent ? 0 : proposedPrice - Number(item.unitPrice);
+    const acceptedProduct = isReplacement ? replacement : item;
+    const priceProductId = !absent && acceptedProduct && !acceptedProduct.productVariationId
+      ? acceptedProduct.productId
+      : null;
+    return [{
+      item, proposed, absent, isReplacement, priceDelta, proposedPrice, priceProductId,
+      quantityDelta: proposed.quantity - item.quantity,
+    }];
+  }) || [];
+  const priceOptions = new Map<number, typeof responseRows>();
+  for (const row of responseRows) {
+    if (row.priceProductId === null) continue;
+    const options = priceOptions.get(row.priceProductId) || [];
+    options.push(row);
+    priceOptions.set(row.priceProductId, options);
+  }
+  const comparedRows = responseRows.map((row) => {
+    const options = row.priceProductId === null ? [] : priceOptions.get(row.priceProductId) || [];
+    const conflictingPrices = options.some((option) => option.proposedPrice !== row.proposedPrice);
+    const override = row.priceProductId === null ? undefined : rememberOverrides[row.priceProductId];
+    // The supplier catalog can store only one price per product.
+    const selected = override === undefined && !conflictingPrices
+      ? options.find((option) => option.priceDelta !== 0)?.item.orderItemId
+      : override;
+    return { ...row, conflictingPrices, rememberPrice: selected === row.item.orderItemId };
+  });
+  const rememberSupplierPrices = comparedRows
+    .filter(({ rememberPrice }) => rememberPrice)
+    .map(({ item }) => item.orderItemId);
   const run = async (action: () => Promise<unknown>) => {
     if (busy) return; setBusy(true); setError('');
-    try { await action(); setReplacements({}); setRemember([]); setReason(''); await load(); await onChanged(); }
+    try { await action(); setReplacements({}); setRememberOverrides({}); setReason(''); await load(); await onChanged(); }
     catch (err) { await load(); setError(apiMessage(err)); }
     finally { setBusy(false); }
   };
@@ -91,8 +137,18 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
     if (!request) return;
     if (action !== 'accept' && !reason.trim()) { setError('Укажите причину решения'); return; }
     if (!(await confirm({ title: action === 'accept' ? 'Принять ответ поставщика?' : action === 'reject' ? 'Вернуть на пересогласование?' : 'Отозвать согласование?',
-      message: action === 'accept' ? `Будут изменены состав и сумма заявки.${released.length ? ' Исключённые связанные потребности вернутся в закупочный лист.' : ''}` : 'Решение и причина сохранятся в истории.', confirmLabel: 'Подтвердить' }))) return;
-    await run(() => ordersApi.decideSupplierRequest(order.id, request.id, { action, reason, replacements, rememberSupplierPrices: remember }));
+      message: action === 'accept'
+        ? [
+          'Будут изменены состав и сумма заявки.',
+          rememberSupplierPrices.length > 0 && 'Отмеченные цены будут сохранены у поставщика.',
+          released.length > 0 && 'Исключённые связанные потребности вернутся в закупочный лист.',
+        ].filter(Boolean).join(' ')
+        : 'Решение и причина сохранятся в истории.',
+      confirmLabel: 'Подтвердить',
+    }))) return;
+    await run(() => ordersApi.decideSupplierRequest(order.id, request.id, {
+      action, reason, replacements, rememberSupplierPrices: action === 'accept' ? rememberSupplierPrices : [],
+    }));
   };
   return <section className="space-y-4 rounded-xl border border-border-subtle bg-brand-white p-4 sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-body-medium">Согласование с поставщиком</h2><Button variant="ghost" size="sm" disabled={busy} onClick={() => void load()}>Обновить</Button></div>
@@ -106,17 +162,54 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
         <input aria-label="Ссылка поставщику" className="min-w-0 flex-1 rounded-lg border border-border-subtle p-2 text-caption" readOnly value={accessUrl} onFocus={(event) => event.target.select()} />
       </div>}
       {request.responseSnapshot && <div className="space-y-3">
-        {request.requestSnapshot.items.map((item) => {
-          const proposed = request.responseSnapshot?.find((row) => row.orderItemId === item.orderItemId);
-          if (!proposed) return null;
-          return <div key={item.orderItemId} className="space-y-3 rounded-lg border border-border-subtle p-4">
-            <p className="text-body-medium">{item.name}{item.variationName ? ` · ${item.variationName}: ${item.variationValue || ''}` : ''}</p>
-            <div className="grid gap-2 text-body sm:grid-cols-2"><p className="text-text-muted">Заказано: {item.quantity} × {formatPriceKZT(Number(item.unitPrice))}</p><p className={proposed.availability === 'unavailable' ? 'text-danger' : ''}>{proposed.availability === 'unavailable' ? 'Нет в наличии' : `Предложено: ${proposed.quantity} × ${formatPriceKZT(Number(proposed.unitPrice))}`}</p></div>
-            {proposed.replacementDescription && <p className="text-body-medium">{proposed.replacementDescription}</p>}
+        {comparedRows.map(({ item, proposed, absent, isReplacement, priceDelta, quantityDelta, priceProductId, conflictingPrices, rememberPrice }) => {
+          const valueStyle = 'inline-block rounded px-1.5 py-0.5 text-body font-medium tabular-nums';
+          return <article key={item.orderItemId} aria-label={item.name} className={cn(
+            'space-y-3 rounded-lg border p-4', isReplacement ? 'border-warning' : 'border-border-subtle',
+          )}>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-0 break-words text-body-medium">{item.name}{item.variationName ? ` · ${item.variationName}: ${item.variationValue || ''}` : ''}</p>
+              {isReplacement && <Badge variant="warning">Аналог</Badge>}
+              {absent && <Badge variant="danger">Нет в наличии</Badge>}
+            </div>
+            <dl className="flex flex-wrap gap-x-6 gap-y-2">
+              <div>
+                <dt className="px-1.5 text-caption text-text-muted">Количество</dt>
+                <dd className={cn(valueStyle, changeTone(quantityDelta, true))}>
+                  {quantityDelta ? `${item.quantity} → ${proposed.quantity}` : item.quantity}
+                </dd>
+              </div>
+              <div>
+                <dt className="px-1.5 text-caption text-text-muted">{absent ? 'Запрошенная цена' : 'Цена за единицу'}</dt>
+                <dd className={cn(valueStyle, changeTone(priceDelta, false))}>
+                  {priceDelta
+                    ? `${formatPriceKZT(Number(item.unitPrice))} → ${formatPriceKZT(Number(proposed.unitPrice))}`
+                    : formatPriceKZT(Number(item.unitPrice))}
+                </dd>
+              </div>
+            </dl>
+            {proposed.replacementDescription && <p className="break-words text-body-medium text-warning-dark">{proposed.replacementDescription}</p>}
             {proposed.comment && <p className="whitespace-pre-wrap text-body text-text-muted">{proposed.comment}</p>}
             {canManage && request.status === 'awaiting_buyer' && proposed.availability === 'replacement' && (history.lifecycleItemIds.includes(item.orderItemId) ? <p className="text-caption text-danger">Это первичный закуп товара. Отзовите согласование, оформите замену штатным редактированием заявки и опубликуйте новую редакцию.</p> : <ReplacementPicker key={`${request.id}-${item.orderItemId}`} itemId={item.orderItemId} disabled={busy} onChange={(value) => setReplacements((current) => { const next = { ...current }; if (value) next[item.orderItemId] = value; else delete next[item.orderItemId]; return next; })} />)}
-            {canManage && request.status === 'awaiting_buyer' && proposed.availability !== 'unavailable' && !(replacements[item.orderItemId]?.productVariationId ?? item.productVariationId) && <label className="flex items-center gap-3 text-caption"><input type="checkbox" checked={remember.includes(item.orderItemId)} disabled={busy} onChange={(e) => setRemember((current) => e.target.checked ? [...current, item.orderItemId] : current.filter((id) => id !== item.orderItemId))} />Запомнить принятую цену у поставщика</label>}
-          </div>;
+            {canManage && request.status === 'awaiting_buyer' && priceProductId !== null && (
+              <div className="space-y-1">
+                <label className="flex items-center gap-3 text-caption">
+                  <input
+                    type="checkbox"
+                    checked={rememberPrice}
+                    disabled={busy}
+                    onChange={({ target: { checked } }) => setRememberOverrides((current) => ({
+                      ...current, [priceProductId]: checked ? item.orderItemId : null,
+                    }))}
+                  />
+                  Запомнить принятую цену у поставщика
+                </label>
+                {conflictingPrices && <p className="text-caption text-text-muted">
+                  В заявке есть разные цены на этот товар. Выберите одну для сохранения.
+                </p>}
+              </div>
+            )}
+          </article>;
         })}
         <div className="flex flex-wrap justify-between gap-3 text-body-medium"><span>Исходная сумма: {formatPriceKZT(request.requestSnapshot.items.reduce((sum, row) => sum + Math.round(Number(row.unitPrice) * 100) * row.quantity, 0) / 100)}</span><span>Предложение: {formatPriceKZT((proposedTotal || 0) / 100)}</span></div>
         {released.length > 0 && <p className="text-caption text-warning-dark">Исключённые связанные позиции ({released.length}) вернутся в закуп. Проверьте оставшуюся потребность.</p>}

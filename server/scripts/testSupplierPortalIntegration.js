@@ -8,7 +8,7 @@ process.env.CLIENT_URL = 'https://crm.example.test';
 process.env.KASPIBOT_CRM_TOKEN = 'integration-test-service-token';
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const { sequelize, User, Supplier, Product, Order, OrderItem, SupplierOrderRequest, SupplierPortalAccount,
+const { sequelize, User, Supplier, Product, ProductSupplier, Order, OrderItem, SupplierOrderRequest, SupplierPortalAccount,
   OrderCorrection, ProductLifecyclePurchase, ProcurementList, ProcurementListItem, CollectorTask, ProductVariation } = require('../models');
 const migration = require('../migrations/20261109000000-create-supplier-portal');
 const passwordlessMigration = require('../migrations/20261111000000-allow-passwordless-supplier-accounts');
@@ -123,8 +123,13 @@ async function main() {
   await http(`/orders/${order.id}/payment`, { method: 'PATCH', body: { amount: 1 }, status: 409 });
   await http('/payments', { method: 'POST', body: { supplierId: suppliers[0].id, amount: 1, orderIds: [order.id] }, status: 409 });
   await http(`/warehouse/receive/${order.id}`, { method: 'POST', body: { items: request.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, productId: item.productId, expectedQuantity: item.quantity, receivedQuantity: item.quantity })) }, status: 409 });
-  const accept = { orderId: order.id, requestId: request.id, actorId: buyer.id, action: 'accept', replacements: { [rows[4].orderItemId]: { productId: products[5].id, productVariationId: variation.id } } };
+  const priceLink = { productId: products[2].id, supplierId: suppliers[0].id };
+  assert.equal(await ProductSupplier.findOne({ where: priceLink }), null);
+  const accept = { orderId: order.id, requestId: request.id, actorId: buyer.id, action: 'accept',
+    rememberSupplierPrices: [rows[2].orderItemId],
+    replacements: { [rows[4].orderItemId]: { productId: products[5].id, productVariationId: variation.id } } };
   await Promise.all([1, 2].map(() => decideSupplierResponse(accept)));
+  assert.equal((await ProductSupplier.findOne({ where: priceLink })).supplierPrice, '2.30');
   assert.equal((await order.reload()).totalAmount, '79.70');
   assert.equal(order.status, 'Частично подтверждена');
   assert.equal(await OrderCorrection.count({ where: { orderId: order.id } }), 1);

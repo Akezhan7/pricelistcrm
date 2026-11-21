@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { SupplierOrderApprovalPanel } from './SupplierOrderApprovalPanel';
 import ordersApi from '../services/ordersApi';
 import { ConfirmDialogProvider } from '../context/ConfirmDialogContext';
@@ -7,7 +7,9 @@ import type { Order } from '../types';
 import { useProductCatalogSearch } from '../hooks/useProductCatalogSearch';
 import productsApi from '../services/productsApi';
 
-jest.mock('../services/ordersApi', () => ({ __esModule: true, default: { getSupplierRequests: jest.fn() } }));
+jest.mock('../services/ordersApi', () => ({
+  __esModule: true, default: { getSupplierRequests: jest.fn(), decideSupplierRequest: jest.fn() },
+}));
 jest.mock('../hooks/useProductCatalogSearch', () => ({ useProductCatalogSearch: jest.fn(() => ({ products: [], loading: false, error: null, hasMore: false })) }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { role: 'purchase_manager' } }) }));
 jest.mock('../services/productsApi', () => ({ __esModule: true, default: { getProductById: jest.fn(), getProductVariations: jest.fn() } }));
@@ -25,7 +27,52 @@ test('an unresolved replacement cannot be accepted and is shown beside the origi
   render(<ConfirmDialogProvider><SupplierOrderApprovalPanel order={{ id: 1, supplierId: 2, status: 'Отправлена поставщику', type: 'purchase', paidAmount: 0 } as Order} onChanged={jest.fn()} onStateChange={jest.fn()} /></ConfirmDialogProvider>);
   expect(await screen.findByText('4×350')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Принять ответ' })).toBeDisabled();
-  expect(screen.getByText(/Заказано: 5 ×/)).toBeInTheDocument();
+  expect(screen.getByText('5 → 4')).toHaveClass('text-danger-dark');
+  expect(screen.getByText('Аналог')).toHaveClass('text-warning-dark');
+});
+
+test('shows price changes and remembers changed base product prices unless the buyer opts out', async () => {
+  const items = [
+    { orderItemId: 11, productId: 1, name: 'Подорожал', productVariationId: null },
+    { orderItemId: 12, productId: 2, name: 'Подешевел', productVariationId: null },
+    { orderItemId: 13, productId: 3, name: 'Вариация', productVariationId: 19 },
+    { orderItemId: 14, productId: 4, name: 'Без изменения', productVariationId: null },
+    { orderItemId: 15, productId: 5, name: 'Один товар, первое предложение', productVariationId: null },
+    { orderItemId: 16, productId: 5, name: 'Один товар, второе предложение', productVariationId: null },
+  ];
+  (ordersApi.getSupplierRequests as jest.Mock).mockResolvedValue({
+    requests: [{ id: 1, revision: 1, status: 'awaiting_buyer',
+      requestSnapshot: { items: items.map((item) => ({ ...item, quantity: 5, unitPrice: '10.00' })) },
+      responseSnapshot: items.map((item, i) => ({
+        orderItemId: item.orderItemId, availability: 'available', quantity: i === 1 ? 4 : 5,
+        unitPrice: ['12.00', '8.00', '12.00', '10.00', '8.00', '9.00'][i],
+      })),
+    }], lifecycleItemIds: [], linkedProcurementItemIds: [],
+  });
+  (ordersApi.decideSupplierRequest as jest.Mock).mockResolvedValue({});
+  render(<ConfirmDialogProvider><SupplierOrderApprovalPanel order={{ id: 1, supplierId: 2, status: 'Отправлена поставщику', type: 'purchase', paidAmount: 0 } as Order} onChanged={jest.fn()} onStateChange={jest.fn()} /></ConfirmDialogProvider>);
+  const increased = within(await screen.findByRole('article', { name: 'Подорожал' }));
+  const decreased = within(screen.getByRole('article', { name: 'Подешевел' }));
+  const remember = { name: 'Запомнить принятую цену у поставщика' };
+  expect(increased.getByText(/10.*→.*12/)).toHaveClass('text-danger-dark');
+  expect(decreased.getByText(/10.*→.*8/)).toHaveClass('text-success-dark');
+  expect(increased.getByRole('checkbox', remember)).toBeChecked();
+  expect(decreased.getByRole('checkbox', remember)).toBeChecked();
+  expect(within(screen.getByRole('article', { name: 'Вариация' })).queryByRole('checkbox', remember)).not.toBeInTheDocument();
+  expect(within(screen.getByRole('article', { name: 'Без изменения' })).getByRole('checkbox', remember)).not.toBeChecked();
+  const firstOffer = within(screen.getByRole('article', { name: 'Один товар, первое предложение' })).getByRole('checkbox', remember);
+  const secondOffer = within(screen.getByRole('article', { name: 'Один товар, второе предложение' })).getByRole('checkbox', remember);
+  expect(firstOffer).not.toBeChecked();
+  expect(secondOffer).not.toBeChecked();
+  fireEvent.click(firstOffer);
+  fireEvent.click(secondOffer);
+  expect(firstOffer).not.toBeChecked();
+  fireEvent.click(decreased.getByRole('checkbox', remember));
+  fireEvent.click(screen.getByRole('button', { name: 'Принять ответ' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить' }));
+  await waitFor(() => expect(ordersApi.decideSupplierRequest).toHaveBeenCalledWith(
+    1, 1, expect.objectContaining({ action: 'accept', rememberSupplierPrices: [11, 16] }),
+  ));
 });
 
 test('refreshing a new revision clears the replacement selected for the previous response', async () => {
