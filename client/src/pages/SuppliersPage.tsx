@@ -55,8 +55,7 @@ export const SuppliersPage: React.FC = () => {
   return (
     <Layout searchQuery={searchQuery} onSearchChange={setSearchQuery} fullHeight>
       <div className="w-full h-full flex flex-col min-h-0">
-        {/* Mobile sticky page header */}
-        <div className="md:hidden sticky top-0 z-10 -mx-4 px-4 py-3 mb-3 bg-surface-page/95 backdrop-blur-sm border-b border-border-subtle shrink-0">
+        <div className="md:hidden -mx-4 px-4 py-3 mb-3 bg-surface-page border-b border-border-subtle shrink-0">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-yellow/15">

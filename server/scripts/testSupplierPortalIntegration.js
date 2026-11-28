@@ -9,10 +9,13 @@ process.env.KASPIBOT_CRM_TOKEN = 'integration-test-service-token';
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { sequelize, User, Supplier, Product, ProductSupplier, Order, OrderItem, SupplierOrderRequest, SupplierPortalAccount,
-  OrderCorrection, ProductLifecyclePurchase, ProcurementList, ProcurementListItem, CollectorTask, ProductVariation } = require('../models');
+  OrderCorrection, ProductLifecyclePurchase, ProcurementList, ProcurementListItem, CollectorTask, ProductVariation,
+  Market, Sector, ProductAsset } = require('../models');
 const migration = require('../migrations/20261109000000-create-supplier-portal');
 const passwordlessMigration = require('../migrations/20261111000000-allow-passwordless-supplier-accounts');
 const notificationsMigration = require('../migrations/20261121000000-create-supplier-response-notifications');
+const supplierSearchMigration = require('../migrations/20261128000000-create-supplier-search-tasks');
+const collectorCashMigration = require('../migrations/20261128000001-add-collector-cash');
 const { startNotificationApi } = require('../services/supplierResponseNotificationApi');
 const { publishSupplierRequest, submitSupplierResponse, decideSupplierResponse } = require('../services/supplierOrderApprovalService');
 let server;
@@ -27,6 +30,10 @@ async function main() {
   await passwordlessMigration.down(sequelize.getQueryInterface());
   await passwordlessMigration.up(sequelize.getQueryInterface());
   await notificationsMigration.up(sequelize.getQueryInterface());
+  await supplierSearchMigration.down(sequelize.getQueryInterface());
+  await supplierSearchMigration.up(sequelize.getQueryInterface());
+  await collectorCashMigration.down(sequelize.getQueryInterface());
+  await collectorCashMigration.up(sequelize.getQueryInterface());
   const admin = await User.create({ name: 'Тест администратор', email: 'portal-admin@example.test', password: 'test123456', role: 'admin' });
   const buyer = await User.create({ name: 'Тест закупщик', email: 'portal-buyer@example.test', password: 'test123456', role: 'purchase_manager' });
   const collector = await User.create({ name: 'Тест сборщик', email: 'portal-collector@example.test', password: 'test123456', role: 'collector' });
@@ -40,6 +47,7 @@ async function main() {
   app.use('/api/warehouse', require('../routes/warehouse'));
   app.use('/api/payments', require('../routes/payments'));
   app.use('/api/collector', require('../routes/collector'));
+  app.use('/api/procurement-lists', require('../routes/procurementLists'));
   server = await new Promise((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
   const base = `http://127.0.0.1:${server.address().port}/api`;
   const adminToken = jwt.sign({ id: admin.id }, process.env.JWT_SECRET);
@@ -72,11 +80,16 @@ async function main() {
   const published = await Promise.all([1, 2].map(() => publishSupplierRequest({ orderId: order.id, actorId: buyer.id, publicComment: 'Публичный комментарий' })));
   assert.equal(published[0].id, published[1].id);
   const request = published[0];
+  const unavailableItem = request.requestSnapshot.items[3];
+  const reportedUnavailable = {
+    productId: unavailableItem.productId, supplierRequestId: request.id, orderItemId: unavailableItem.orderItemId,
+  };
   assert.equal(await SupplierOrderRequest.count({ where: { orderId: order.id } }), 1);
   await assert.rejects(SupplierOrderRequest.create({ orderId: order.id, supplierId: suppliers[0].id, revision: 99,
     status: 'awaiting_supplier', requestSnapshot: request.requestSnapshot, contentHash: request.contentHash, publishedBy: buyer.id }),
   { name: 'SequelizeUniqueConstraintError' });
   const details = await http(`/supplier-portal/orders/${order.id}`, { token: supplierSession.token });
+  await http('/collector/supplier-search', { method: 'POST', body: reportedUnavailable, status: 409 });
   assert.equal(JSON.stringify(details).includes('private'), false);
   await http(`/supplier-portal/orders/${order.id}`, { token: supplierB.token, status: 404 });
   const rows = request.requestSnapshot.items.map((item, i) => ({ orderItemId: item.orderItemId, availability: i === 3 ? 'unavailable' : i === 4 ? 'replacement' : 'available', quantity: i === 3 ? 0 : i === 1 ? 7 : 10,
@@ -140,13 +153,33 @@ async function main() {
   await http(`/orders/${order.id}`, { method: 'PUT', body: { notes: 'bypass' }, status: 409 });
   const assigned = await http(`/orders/${order.id}/assign-collector`, { method: 'POST', body: { collectorId: collector.id } });
   const collectorToken = jwt.sign({ id: collector.id }, process.env.JWT_SECRET);
-  const tasks = await http('/collector/tasks', { token: collectorToken });
+  const otherCollector = await User.create({ name: 'Другой сборщик', email: 'other-collector@example.test', password: 'test123456', role: 'collector' });
+  const otherCollectorToken = jwt.sign({ id: otherCollector.id }, process.env.JWT_SECRET);
+  const tasks = await http('/collector/tasks?bucket=active', { token: collectorToken });
   assert.equal(tasks.tasks[0].order.items.find((item) => item.productId === products[5].id).variation.value, '4×350');
+  assert.equal(tasks.pagination.total, 1);
+  assert.equal(tasks.tasks[0].order.items[0].priceAtPurchase, undefined);
+  assert.equal(tasks.tasks[0].order.amountDue, Number(order.totalAmount));
+  const collectorDetail = await http(`/collector/tasks/${assigned.task.id}`, { token: collectorToken });
+  assert.equal(collectorDetail.task.order.items[0].product.costPrice, undefined);
+  assert.equal(collectorDetail.task.order.items[0].totalPrice, undefined);
+  assert.equal((await http('/collector/tasks?bucket=active')).tasks[0].collector.name, collector.name);
+  assert.deepEqual((await http('/collector/tasks?bucket=active', { token: otherCollectorToken })).tasks, []);
+  await http(`/collector/tasks/${assigned.task.id}`, { token: otherCollectorToken, status: 404 });
+  await http(`/orders/${order.id}`, { token: collectorToken, status: 403 });
+  await http('/orders', { token: collectorToken, status: 403 });
+  await http(`/collector/tasks/${assigned.task.id}/discrepancies`, { method: 'POST', token: collectorToken, body: { comment: 'Отличается упаковка' }, status: 201 });
+  assert.ok((await http(`/orders/${order.id}`)).statusHistory.some((entry) => entry.comment.includes('Отличается упаковка')));
   const pendingReceipts = await http('/warehouse/pending-receipts');
   assert.equal(pendingReceipts.orders.find((row) => row.id === order.id).items.find((item) => item.productId === products[5].id).variation.sku, 'PORTAL-6-350');
   await http(`/collector/tasks/${assigned.task.id}/start`, { method: 'PUT', token: collectorToken, body: {} });
   await http(`/collector/tasks/${assigned.task.id}/complete`, { method: 'PUT', token: collectorToken, body: {} });
   assert.equal((await order.reload()).status, 'Забрана');
+  assert.deepEqual((await http('/collector/tasks?bucket=active', { token: collectorToken })).tasks, []);
+  const completedTasks = await http('/collector/tasks?bucket=completed', { token: collectorToken });
+  assert.equal(completedTasks.tasks[0].id, assigned.task.id);
+  assert.equal(completedTasks.stats.completed, 1);
+  assert.deepEqual((await http('/collector/tasks?bucket=completed&day=2020-01-01', { token: collectorToken })).tasks, []);
   await http(`/collector/tasks/${assigned.task.id}/complete`, { method: 'PUT', token: collectorToken, body: {}, status: 400 });
   await http(`/warehouse/receive/${order.id}`, { method: 'POST', body: { items: final.map((item) => ({ orderItemId: item.id, productId: item.productId, expectedQuantity: item.quantity, receivedQuantity: item.quantity })) } });
   assert.equal(Number((await products[5].reload()).currentStock), 110);
@@ -289,7 +322,7 @@ async function main() {
   assert.equal(resent.portalAccessUrl, sent.portalAccessUrl);
   assert.equal(await SupplierOrderRequest.count({ where: { orderId: linkOrder.id } }), 1);
   assert.equal((await http(`/orders/${linkOrder.id}/supplier-requests`)).accessUrl, sent.portalAccessUrl);
-  assert.equal((await http(`/orders/${linkOrder.id}/supplier-requests`, { token: collectorToken })).accessUrl, null);
+  await http(`/orders/${linkOrder.id}/supplier-requests`, { token: collectorToken, status: 403 });
   await suppliers[1].update({ whatsapp: '77000000022' });
   const raceOrder = await Order.create({ orderNumber: 'LINK-RACE', supplierId: linkSupplier.id, createdBy: buyer.id, totalAmount: '21.00' });
   await OrderItem.create({ orderId: raceOrder.id, productId: products[0].id, quantity: 10, priceAtPurchase: '2.10', totalPrice: '21.00' });
@@ -313,9 +346,7 @@ async function main() {
   assert.equal(raceSent.message.includes(products[0].name), false);
   const raceKey = new URLSearchParams(new URL(raceSent.portalAccessUrl).hash.slice(1)).get('key');
   assert.equal(jwt.decode(raceKey).supplierId, suppliers[1].id);
-  const readOnlyMessage = await http(`/orders/${linkOrder.id}/whatsapp-message`, { token: collectorToken });
-  assert.equal(readOnlyMessage.portalAccessUrl, null);
-  assert.equal(readOnlyMessage.message.includes('/supplier/access#'), false);
+  await http(`/orders/${linkOrder.id}/whatsapp-message`, { token: collectorToken, status: 403 });
   const linkRequest = await SupplierOrderRequest.findOne({ where: { orderId: linkOrder.id } });
   await http(`/supplier-portal/orders/${linkOrder.id}/responses`, { token: linkSession.token, method: 'POST', body: {
     requestId: linkRequest.id, items: linkRequest.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'available', quantity: item.quantity, unitPrice: item.unitPrice })),
@@ -327,7 +358,105 @@ async function main() {
   await http('/supplier-portal/me', { token: supplierSession.token, status: 401 });
   await http(`/suppliers/${suppliers[0].id}/portal-account`, { method: 'PUT', token: adminToken, body: { login: 'supplier-a', isActive: false } });
   await http('/supplier-portal/auth/login', { method: 'POST', body: { login: 'supplier-a', password: 'newpassword123' }, status: 401 });
-  console.log('Supplier portal integration passed: migration up/down, access isolation and reassignment, concurrent publish/submit/accept, payment/collection/cancel races, API guards, duplicate variation substitutions, warehouse receipt, rollback, lifecycle release, stale responses, session revocation');
+  const searchPath = '/collector/supplier-search';
+  const searchProduct = products[5];
+  const need = await http('/procurement-lists/current/items', { method: 'POST', body: {
+    productId: searchProduct.id, requestedQuantity: 4,
+  }, status: 201 });
+  assert.equal((await http(searchPath)).counts.urgent, 0);
+  await http(searchPath, { method: 'POST', token: collectorToken, body: { productId: searchProduct.id }, status: 403 });
+  const createSearch = (body) => http(searchPath, { method: 'POST', body });
+  const searches = await Promise.all([1, 2].map(() => createSearch({ productId: searchProduct.id })));
+  assert.equal(searches[0].id, searches[1].id);
+  assert.equal((await http(searchPath + '?priority=regular')).counts.regular, 1);
+  const needItem = need.list.items.find((item) => item.productId === searchProduct.id);
+  await http(searchPath, { method: 'POST', token: collectorToken,
+    body: { productId: searchProduct.id, procurementListItemId: needItem.id }, status: 403 });
+  const search = await createSearch({ productId: searchProduct.id, procurementListItemId: needItem.id });
+  assert.equal(search.id, searches[0].id);
+  assert.ok(search.promotedAt);
+  assert.equal(search.createdAt, searches[0].createdAt);
+  assert.equal((await http(searchPath + '?priority=urgent')).counts.urgent, 1);
+  const market = await Market.create({ name: 'Тестовый рынок', address: 'Тестовый адрес' });
+  const sector = await Sector.create({ marketId: market.id, name: 'Цоколь', code: 'TEST', productType: 'Крепёж' });
+  await ProductAsset.create({ productId: searchProduct.id, assetType: 'slide_jpg', filePath: '/uploads/test-slide.jpg' });
+  const taskPath = searchPath + '/' + search.id;
+  const collectorSearch = await http(taskPath, { token: collectorToken });
+  assert.ok(collectorSearch.images.includes('/uploads/test-slide.jpg'));
+  assert.equal(collectorSearch.lastPurchase, undefined);
+  assert.ok((await http(taskPath)).lastPurchase?.price != null);
+  const offer = { name: 'Новый поставщик', phone: '+7 (701) 123-45-67', marketId: market.id, sectorId: sector.id,
+    row: '12', container: '17', price: '275.50' };
+  const saveOffer = (body) => http(taskPath + '/suppliers', { method: 'POST', token: collectorToken, body });
+  const saved = await saveOffer(offer);
+  assert.equal(saved.supplier.address.includes(sector.name), true);
+  await http(taskPath + '/suppliers', { method: 'POST', token: collectorToken, body: { ...offer, phone: '87011234567' }, status: 409 });
+  const nextSupplier = await saveOffer({ ...offer, name: 'Второй поставщик', phone: '+77011234568', price: '300.00' });
+  assert.notEqual(saved.supplier.id, nextSupplier.supplier.id);
+  assert.equal((await http(taskPath)).closedAt, null);
+  const buy = { supplierId: saved.supplier.id, quantity: 4, price: '280.00' };
+  await http(taskPath + '/purchase', { method: 'POST', token: collectorToken, body: buy, status: 403 });
+  const [purchaseA, purchaseB] = await Promise.all([1, 2].map(() => http(taskPath + '/purchase', { method: 'POST', body: buy })));
+  assert.equal(purchaseA.order.id, purchaseB.order.id);
+  assert.equal((await Order.findByPk(purchaseA.order.id)).status, 'Создана');
+  const purchased = await OrderItem.findOne({ where: { orderId: purchaseA.order.id } });
+  assert.equal((await ProcurementListItem.findByPk(needItem.id)).orderItemId, purchased.id);
+  assert.equal((await ProductSupplier.findOne({ where: { productId: searchProduct.id, supplierId: saved.supplier.id } })).supplierPrice, '280.00');
+  assert.equal((await http(taskPath)).closedAt, null);
+  await http(taskPath + '/close', { method: 'POST', token: collectorToken, status: 403 });
+  await http(taskPath + '/close', { method: 'POST' });
+  assert.equal((await http(searchPath + '?priority=urgent')).counts.urgent, 0);
+  assert.ok((await http(searchPath + '?priority=urgent&closed=true')).tasks.find((task) => task.id === search.id)?.closedAt);
+  const fromResponse = await createSearch(reportedUnavailable);
+  assert.ok(fromResponse.promotedAt);
+  assert.equal((await http(searchPath + '/' + fromResponse.id)).requestedQuantity, unavailableItem.quantity);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qyzylorda', dateStyle: 'short' }).format(new Date());
+  const cashOrder = await Order.create({
+    orderNumber: 'COLLECTOR-CASH', supplierId: suppliers[0].id, createdBy: buyer.id,
+    status: 'Подтверждена', totalAmount: '1000.00',
+  });
+  await http(`/orders/${cashOrder.id}/payment`, { method: 'PATCH', body: { amount: 300 } });
+  const cashAssignment = await http(`/orders/${cashOrder.id}/assign-collector`, {
+    method: 'POST', body: { collectorId: otherCollector.id },
+  });
+  const cashAssignmentPath = `/collector/tasks/${cashAssignment.task.id}`;
+  const paymentPath = cashAssignmentPath + '/payment';
+  const pay = (status = 200, token = otherCollectorToken, expectedAmount = 700) => http(paymentPath, {
+    method: 'POST', token, body: { expectedAmount }, status,
+  });
+  const cashPath = '/collector/cash';
+  const movement = { day, collectorId: otherCollector.id, type: 'issue', amount: '1000.00',
+    requestId: '5700d7b2-3180-4b7f-90b7-12ac560a2ad6' };
+  await http(cashPath, { method: 'POST', body: movement, token: otherCollectorToken, status: 403 });
+  await http(cashPath, { method: 'POST', body: movement });
+  await http(cashPath, { method: 'POST', body: movement });
+  await pay(409);
+  await http(cashAssignmentPath + '/start', { method: 'PUT', token: otherCollectorToken });
+  await pay(403, buyerToken);
+  await pay(404, collectorToken);
+  await pay(409, otherCollectorToken, 699);
+  const receipts = await Promise.all([pay(), pay()]);
+  assert.equal(receipts[0].paymentId, receipts[1].paymentId);
+  await http(cashAssignmentPath + '/complete', { method: 'PUT', token: otherCollectorToken, body: {} });
+  const consignmentOrder = await Order.create({
+    orderNumber: 'COLLECTOR-CONSIGNMENT', supplierId: suppliers[0].id, createdBy: buyer.id,
+    status: 'Подтверждена', settlementType: 'consignment', totalAmount: '400.00',
+  });
+  const consignmentAssignment = await http(`/orders/${consignmentOrder.id}/assign-collector`, {
+    method: 'POST', body: { collectorId: otherCollector.id },
+  });
+  const consignmentPath = `/collector/tasks/${consignmentAssignment.task.id}`;
+  await http(consignmentPath + '/start', { method: 'PUT', token: otherCollectorToken });
+  await http(consignmentPath + '/payment', { method: 'POST', token: otherCollectorToken, body: { expectedAmount: 400 }, status: 409 });
+  await http(cashPath, { method: 'POST', body: { ...movement, type: 'return', amount: '100.00',
+    requestId: '1354d4c5-bd26-4b24-8ca9-12ac560a2ad6' } });
+  const cashSummary = await http(`${cashPath}?day=${day}&collectorId=${otherCollector.id}`);
+  assert.deepEqual(cashSummary.totals, { purchases: 1400, plannedCash: 700, issued: 1000, paid: 700, returned: 100, balance: 200 });
+  const priorDay = '2026-11-20';
+  await http(cashPath, { method: 'POST', body: { ...movement, day: priorDay, amount: '200',
+    requestId: '1354d4c5-bd26-4b24-8ca9-12ac560a2ad7' } });
+  assert.equal((await http(`${cashPath}?day=${priorDay}&collectorId=${otherCollector.id}`)).totals.balance, 200);
+  console.log('Supplier portal integration passed, including collection, supplier search, cash movements and payment deduplication');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));

@@ -39,6 +39,14 @@ const ProcurementList = require('./ProcurementList');
 const ProcurementListItem = require('./ProcurementListItem');
 const SupplierPortalAccount = require('./SupplierPortalAccount');
 const SupplierOrderRequest = require('./SupplierOrderRequest');
+const SupplierSearchTask = require('./SupplierSearchTask');
+const CollectorCashMovement = require('./CollectorCashMovement');
+
+SupplierSearchTask.belongsTo(Product, { foreignKey: 'productId', as: 'product', onDelete: 'RESTRICT' });
+SupplierSearchTask.belongsTo(Order, { foreignKey: 'purchaseOrderId', as: 'purchaseOrder', onDelete: 'SET NULL' });
+SupplierSearchTask.belongsTo(ProductVariation, { foreignKey: 'sourceProductVariationId', as: 'variation', onDelete: 'SET NULL' });
+Payment.belongsTo(CollectorTask, { foreignKey: 'collectorTaskId', as: 'collectionTask', onDelete: 'SET NULL' });
+CollectorCashMovement.belongsTo(User, { foreignKey: 'collectorId', as: 'collector', onDelete: 'RESTRICT' });
 
 SupplierPortalAccount.belongsTo(Supplier, { foreignKey: 'supplierId', as: 'supplier', onDelete: 'RESTRICT' });
 SupplierOrderRequest.belongsTo(Order, { foreignKey: 'orderId', as: 'order', onDelete: 'RESTRICT' });

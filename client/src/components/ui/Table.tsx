@@ -40,7 +40,7 @@ export const TableHead: React.FC<TableHeadProps> = ({
     <thead
       className={cn(
         'bg-surface-base border-b border-border-subtle',
-        sticky && 'sticky top-0 z-10',
+        sticky && 'md:sticky md:top-0 md:z-10',
         className
       )}
     >

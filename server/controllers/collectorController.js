@@ -1,169 +1,157 @@
 const sequelize = require('../config/database');
-const { assertOrderSupplierApproval } = require('../services/supplierOrderApprovalService');
-const { CollectorTask, Order, OrderItem, Product, ProductVariation, Supplier, User } = require('../models');
 const { Op } = require('sequelize');
+const { assertOrderSupplierApproval } = require('../services/supplierOrderApprovalService');
 const { assertOrderHasSupplier } = require('../services/orderSupplierPolicyService');
 const { assertOrderWorkflowOpen } = require('../services/orderStatusPolicyService');
+const { currentWorkday, workdayFilters, orderAmountDue, canRecordCollectionPayment } = require('../services/collectorWorkdayService');
+const {
+  CollectorTask, Order, OrderItem, OrderStatusHistory, Product, ProductVariation,
+  Supplier, User, Market, Sector, Row,
+} = require('../models');
 
-/**
- * Получить список заданий для текущего сборщика
- * GET /api/collector/tasks
- */
+const collectionOrder = {
+  model: Order,
+  as: 'order',
+  required: true,
+  where: { isActive: true, status: { [Op.ne]: 'Отменена' } },
+};
+
+const taskIncludes = [
+  {
+    ...collectionOrder,
+    attributes: ['id', 'orderNumber', 'deliveryLocation', 'status', 'type', 'totalAmount', 'paidAmount', 'settlementType', 'paymentStatus'],
+    include: [
+      {
+        model: Supplier,
+        as: 'supplier',
+        attributes: ['id', 'name', 'address', 'phone', 'whatsapp', 'sector', 'row', 'container'],
+        include: [
+          { model: Market, as: 'market', attributes: ['name'] },
+          { model: Sector, as: 'sectorInfo', attributes: ['name'] },
+          { model: Row, as: 'rowInfo', attributes: ['name'] },
+        ],
+      },
+      {
+        model: OrderItem,
+        as: 'items',
+        separate: true,
+        order: [['id', 'ASC']],
+        attributes: ['id', 'productId', 'quantity'],
+        include: [
+          { model: Product, as: 'product', attributes: ['id', 'name', 'internalName', 'article', 'image'] },
+          { model: ProductVariation, as: 'variation', attributes: ['id', 'name', 'value', 'sku'] },
+        ],
+      },
+    ],
+  },
+  { model: User, as: 'collector', attributes: ['id', 'name'] },
+];
+
+function taskScope(user) {
+  return user.role === 'collector' ? { assignedTo: user.id } : {};
+}
+
+function toCollectionTask(task) {
+  const data = task.toJSON();
+  const { totalAmount, paidAmount, ...order } = data.order;
+  const amountDue = orderAmountDue({ ...order, totalAmount, paidAmount });
+  return { ...data, order: { ...order, amountDue, canRecordPayment: canRecordCollectionPayment(order) } };
+}
+
 const getMyTasks = async (req, res) => {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
-
-    const whereClause = {
-      assignedTo: req.user.id,
+    const today = currentWorkday();
+    const { day = today, bucket, status, page = 1, limit = 20 } = req.query;
+    const { withinDay, activeWindow } = workdayFilters(day, today);
+    const scope = taskScope(req.user);
+    const active = {
+      ...scope,
+      status: { [Op.in]: ['pending', 'in_progress'] },
+      createdAt: activeWindow,
     };
-
-    if (status) {
-      whereClause.status = status;
+    const completed = {
+      ...scope,
+      status: 'completed',
+      collectedAt: withinDay,
+    };
+    let where;
+    if (status === 'completed' || bucket === 'completed') {
+      where = completed;
+    } else if (status || bucket === 'active') {
+      where = status ? { ...active, status } : active;
+    } else {
+      where = { [Op.or]: [active, completed] };
     }
 
-    const { count, rows: tasks } = await CollectorTask.findAndCountAll({
-      where: whereClause,
-      include: [
-        {
-          model: Order,
-          as: 'order',
-          attributes: ['id', 'orderNumber', 'deliveryLocation', 'expectedDeliveryDate', 'status'],
-          include: [
-            {
-              model: Supplier,
-              as: 'supplier',
-              attributes: ['id', 'name', 'address', 'phone', 'whatsapp'],
-            },
-            {
-              model: OrderItem,
-              as: 'items',
-              include: [
-                {
-                  model: Product,
-                  as: 'product',
-                  attributes: ['id', 'name', 'internalName', 'article'],
-                },
-                { model: ProductVariation, as: 'variation', attributes: ['id', 'name', 'value', 'sku'] },
-              ],
-            },
-          ],
-        },
-      ],
-      limit: parseInt(limit),
-      offset,
-      order: [
-        ['status', 'ASC'], // pending первыми
-        ['createdAt', 'ASC'], // старые первыми
-      ],
-    });
-
-    // Добавляем краткую статистику
-    const stats = {
-      pending: await CollectorTask.count({
-        where: { assignedTo: req.user.id, status: 'pending' },
+    const [{ count, rows }, pending, inProgress, completedCount] = await Promise.all([
+      CollectorTask.findAndCountAll({
+        where,
+        include: taskIncludes,
+        distinct: true,
+        limit: Number(limit),
+        offset: (page - 1) * limit,
+        order: where === completed
+          ? [['collectedAt', 'DESC'], ['id', 'DESC']]
+          : [['createdAt', 'ASC'], ['id', 'ASC']],
       }),
-      in_progress: await CollectorTask.count({
-        where: { assignedTo: req.user.id, status: 'in_progress' },
-      }),
-      completed: await CollectorTask.count({
-        where: { assignedTo: req.user.id, status: 'completed' },
-      }),
-    };
-
+      CollectorTask.count({ where: { ...active, status: 'pending' }, include: [collectionOrder] }),
+      CollectorTask.count({ where: { ...active, status: 'in_progress' }, include: [collectionOrder] }),
+      CollectorTask.count({ where: completed, include: [collectionOrder] }),
+    ]);
     res.json({
       success: true,
       data: {
-        tasks,
-        pagination: {
-          total: count,
-          page: parseInt(page),
-          pages: Math.ceil(count / parseInt(limit)),
-          limit: parseInt(limit),
-        },
-        stats,
+        tasks: rows.map(toCollectionTask),
+        pagination: { total: count, page: Number(page), pages: Math.ceil(count / limit), limit: Number(limit) },
+        stats: { pending, inProgress, completed: completedCount },
       },
     });
   } catch (error) {
     console.error('Ошибка получения заданий сборщика:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка получения заданий сборщика',
-      error: error.message,
-    });
+    res.status(500).json({ success: false, message: 'Ошибка получения заданий сборщика' });
   }
 };
 
-/**
- * Получить детальную информацию о задании
- * GET /api/collector/tasks/:id
- */
 const getTaskById = async (req, res) => {
   try {
-    const { id } = req.params;
-
     const task = await CollectorTask.findOne({
-      where: {
-        id,
-        assignedTo: req.user.id, // Только свои задания
-      },
-      include: [
-        {
-          model: Order,
-          as: 'order',
-          include: [
-            {
-              model: Supplier,
-              as: 'supplier',
-              attributes: ['id', 'name', 'address', 'phone', 'whatsapp', 'sectorId', 'rowId'],
-            },
-            {
-              model: OrderItem,
-              as: 'items',
-              include: [
-                {
-                  model: Product,
-                  as: 'product',
-                  attributes: ['id', 'name', 'internalName', 'article', 'image'],
-                },
-                { model: ProductVariation, as: 'variation', attributes: ['id', 'name', 'value', 'sku'] },
-              ],
-            },
-          ],
-        },
-        {
-          model: User,
-          as: 'collector',
-          attributes: ['id', 'name', 'email'],
-        },
-      ],
+      where: { ...taskScope(req.user), id: req.params.id },
+      include: taskIncludes,
     });
-
-    if (!task) {
-      return res.status(404).json({
-        success: false,
-        message: 'Задание не найдено',
-      });
-    }
-
-    res.json({
-      success: true,
-      data: { task },
-    });
+    if (!task) return res.status(404).json({ success: false, message: 'Задание не найдено' });
+    res.json({ success: true, data: { task: toCollectionTask(task) } });
   } catch (error) {
     console.error('Ошибка получения задания:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка получения задания',
-      error: error.message,
+    res.status(500).json({ success: false, message: 'Ошибка получения задания' });
+  }
+};
+
+const reportDiscrepancy = async (req, res) => {
+  try {
+    await sequelize.transaction(async (transaction) => {
+      const task = await CollectorTask.findOne({
+        where: { id: req.params.id, assignedTo: req.user.id }, transaction,
+      });
+      const order = task && await Order.findByPk(task.orderId, { transaction, lock: true });
+      if (!order?.isActive) throw Object.assign(new Error('Задание не найдено'), { statusCode: 404 });
+      assertOrderWorkflowOpen(order);
+      await OrderStatusHistory.create({
+        orderId: order.id,
+        oldStatus: order.status,
+        newStatus: order.status,
+        changedBy: req.user.id,
+        comment: `Расхождение при сборе. ${req.body.comment}`,
+      }, { transaction });
+    });
+    res.status(201).json({ success: true });
+  } catch (error) {
+    if (!error.statusCode) console.error('Ошибка записи расхождения:', error);
+    res.status(error.statusCode || 500).json({
+      success: false, message: error.statusCode ? error.message : 'Ошибка записи расхождения',
     });
   }
 };
 
-/**
- * Начать выполнение задания
- * PUT /api/collector/tasks/:id/start
- */
 async function changeCollectorTask(req, complete) {
   const taskRef = await CollectorTask.findOne({ where: { id: req.params.id, assignedTo: req.user.id } });
   if (!taskRef) throw Object.assign(new Error('Задание не найдено'), { statusCode: 404 });
@@ -177,10 +165,19 @@ async function changeCollectorTask(req, complete) {
     if (!task || (complete ? task.status === 'completed' : task.status !== 'pending')) {
       throw Object.assign(new Error(complete ? 'Задание уже завершено' : 'Задание уже начато или завершено'), { statusCode: 400 });
     }
+    if (order.status !== 'В сборе') {
+      throw Object.assign(new Error('Заявка больше не находится в сборе'), { statusCode: 409 });
+    }
     await task.update(complete ? {
       status: 'completed', isCollected: true, collectedAt: new Date(), notes: req.body.notes || task.notes,
     } : { status: 'in_progress' }, { transaction });
-    if (complete) await order.update({ status: 'Забрана' }, { transaction });
+    if (complete) {
+      await order.update({ status: 'Забрана' }, { transaction });
+      await OrderStatusHistory.create({
+        orderId: order.id, oldStatus: 'В сборе', newStatus: 'Забрана', changedBy: req.user.id,
+        comment: req.body.notes || 'Товар забран у поставщика',
+      }, { transaction });
+    }
     return task;
   });
 }
@@ -321,6 +318,7 @@ const getCollectorStats = async (req, res) => {
 module.exports = {
   getMyTasks,
   getTaskById,
+  reportDiscrepancy,
   startTask,
   completeTask,
   addNotes,

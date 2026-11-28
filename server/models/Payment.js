@@ -1,4 +1,4 @@
-const { DataTypes } = require('sequelize');
+const { DataTypes, Op } = require('sequelize');
 const sequelize = require('../config/database');
 
 const Payment = sequelize.define('Payment', {
@@ -53,10 +53,17 @@ const Payment = sequelize.define('Payment', {
     allowNull: true,
     comment: 'Путь к файлу чека (например /uploads/receipt-...)',
   },
+  collectorTaskId: { type: DataTypes.INTEGER },
 }, {
   tableName: 'payments',
   timestamps: true,
   indexes: [
+    {
+      name: 'payments_collector_task_unique',
+      unique: true,
+      fields: ['collector_task_id'],
+      where: { collector_task_id: { [Op.ne]: null } },
+    },
     {
       fields: ['supplier_id'],
       name: 'payments_supplier_id_idx',

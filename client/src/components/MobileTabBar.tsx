@@ -1,6 +1,7 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Home, FileText, Package, Truck, Menu } from 'lucide-react';
+import { ClipboardList, Home, FileText, Package, Truck, Menu } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import { cn } from '../utils/cn';
 
@@ -44,6 +45,12 @@ const MAIN_TABS: TabItem[] = [
 ];
 
 const HIDDEN_ROUTES = ['/login', '/register'];
+const COLLECTOR_TAB: TabItem = {
+  id: 'collector-tasks',
+  label: 'Сбор заявок',
+  icon: ClipboardList,
+  path: '/collector/tasks',
+};
 
 function shouldHideTabBar(pathname: string): boolean {
   if (HIDDEN_ROUTES.includes(pathname)) return true;
@@ -52,32 +59,32 @@ function shouldHideTabBar(pathname: string): boolean {
   return false;
 }
 
-function isMoreTabActive(pathname: string): boolean {
-  return !MAIN_TABS.some((tab) => tab.match?.(pathname) ?? pathname === tab.path);
-}
-
 export const MobileTabBar: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { isMobile, openMobileMenu } = useUI();
 
   if (!isMobile || shouldHideTabBar(location.pathname)) {
     return null;
   }
 
-  const moreActive = isMoreTabActive(location.pathname);
+  const tabs = user?.role === 'collector'
+    ? MAIN_TABS.map((tab) => tab.id === 'orders' ? COLLECTOR_TAB : tab)
+    : MAIN_TABS;
+  const moreActive = !tabs.some((tab) => tab.match?.(location.pathname) ?? location.pathname === tab.path);
 
   return (
     <nav
       className={cn(
-        'md:hidden fixed inset-x-0 bottom-0 z-30',
-        'bg-brand-white/95 backdrop-blur-md border-t border-border-subtle',
+        'md:hidden shrink-0',
+        'bg-brand-white border-t border-border-subtle',
         'pb-safe pt-1'
       )}
       aria-label="Основная навигация"
     >
       <div className="flex items-stretch justify-around h-14 max-w-lg mx-auto">
-        {MAIN_TABS.map(({ id, label, icon: Icon, path, match }) => {
+        {tabs.map(({ id, label, icon: Icon, path, match }) => {
           const active = match ? match(location.pathname) : location.pathname === path;
           return (
             <button

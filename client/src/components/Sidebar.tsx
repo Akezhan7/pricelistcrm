@@ -41,6 +41,7 @@ interface MenuItem {
   path: string;
   badge?: number;
   requiredRole?: string[];
+  excludeRole?: string;
 }
 
 const navButtonClass = (active: boolean, collapsed: boolean) =>
@@ -83,6 +84,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ searchQuery, onSearchChange })
       label: 'Заявки',
       icon: <FileText className="w-5 h-5 flex-shrink-0" />,
       path: '/orders',
+      excludeRole: 'collector',
     },
     {
       id: 'products',
@@ -142,7 +144,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ searchQuery, onSearchChange })
     },
     {
       id: 'collector-tasks',
-      label: 'Задания сборщиков',
+      label: 'Сбор заявок',
       icon: <ClipboardList className="w-5 h-5 flex-shrink-0" />,
       path: '/collector/tasks',
       requiredRole: ['admin', 'collector', 'purchase_manager'],
@@ -206,7 +208,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ searchQuery, onSearchChange })
   };
 
   const filteredMenuItems = menuItems.filter(
-    (item) => !item.requiredRole || item.requiredRole.includes(user?.role || '')
+    (item) => (!item.requiredRole || item.requiredRole.includes(user?.role || '')) && (!item.excludeRole || item.excludeRole !== user?.role)
   );
 
   const renderNavItem = (item: MenuItem) => (

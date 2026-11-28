@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Input, Select, Spinner, Textarea } from './ui';
 import { useAuth } from '../context/AuthContext';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
+import { toast } from '../context/ToastContext';
 import { useProductCatalogSearch } from '../hooks/useProductCatalogSearch';
 import ordersApi from '../services/ordersApi';
 import productsApi from '../services/productsApi';
+import supplierSearchApi from '../services/supplierSearchApi';
 import type { Order, Product } from '../types';
 import type { SupplierApprovalHistory, SupplierDecision } from '../types/supplierPortal';
 import { supplierRequestLabels } from '../types/supplierPortal';
@@ -62,6 +64,7 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
   const [replacements, setReplacements] = useState<NonNullable<SupplierDecision['replacements']>>({});
   const [rememberOverrides, setRememberOverrides] = useState<Record<number, number | null>>({});
   const [copied, setCopied] = useState(false);
+  const [findingSupplierItem, setFindingSupplierItem] = useState<number>();
   const loadedRequestId = useRef<number | null>(null);
   const request = history?.requests[0];
   const preReceipt = !['Принята на складе', 'Закрыта'].includes(order.status);
@@ -193,6 +196,20 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
             </dl>
             {proposed.replacementDescription && <p className="break-words text-body-medium text-warning-dark">{proposed.replacementDescription}</p>}
             {proposed.comment && <p className="whitespace-pre-wrap text-body text-text-muted">{proposed.comment}</p>}
+            {canManage && absent && request.status === 'accepted' && (
+              <Button size="sm" variant="outline" disabled={findingSupplierItem !== undefined}
+                loading={findingSupplierItem === item.orderItemId} onClick={async () => {
+                  setFindingSupplierItem(item.orderItemId);
+                  try {
+                    await supplierSearchApi.createFromResponse(item.productId, request.id, item.orderItemId);
+                    toast.success('Товар добавлен в срочный поиск поставщиков');
+                  } catch (failure) {
+                    toast.error(apiMessage(failure));
+                  } finally {
+                    setFindingSupplierItem(undefined);
+                  }
+                }}>Найти поставщика</Button>
+            )}
             {canManage && request.status === 'awaiting_buyer' && proposed.availability === 'replacement' && (history.lifecycleItemIds.includes(item.orderItemId) ? <p className="text-caption text-danger">Это первичный закуп товара. Отзовите согласование, оформите замену штатным редактированием заявки и опубликуйте новую редакцию.</p> : <ReplacementPicker key={`${request.id}-${item.orderItemId}`} itemId={item.orderItemId} disabled={busy} onChange={(value) => setReplacements((current) => { const next = { ...current }; if (value) next[item.orderItemId] = value; else delete next[item.orderItemId]; return next; })} />)}
             {canManage && request.status === 'awaiting_buyer' && priceProductId !== null && (
               <div className="space-y-1">

@@ -203,9 +203,9 @@ async function getOrCreateCurrentList(actorId, transaction) {
   return list;
 }
 
-async function getSupplierRecommendationForProduct(product, transaction) {
+async function getLastSuccessfulPurchaseForProduct(productId, transaction) {
   const lastPurchase = await OrderItem.findOne({
-    where: { productId: product.id },
+    where: { productId },
     attributes: ['id', 'priceAtPurchase'],
     include: [{
       model: Order,
@@ -233,15 +233,17 @@ async function getSupplierRecommendationForProduct(product, transaction) {
     transaction,
   });
 
+  return lastPurchase ? {
+    supplier: lastPurchase.order.supplier,
+    priceAtPurchase: lastPurchase.priceAtPurchase,
+    purchasedAt: lastPurchase.order.createdAt,
+  } : null;
+}
+
+async function getSupplierRecommendationForProduct(product, transaction) {
   return buildSupplierRecommendation({
     linkedSuppliers: product.suppliers || [],
-    lastPurchase: lastPurchase
-      ? {
-          supplier: lastPurchase.order.supplier,
-          priceAtPurchase: lastPurchase.priceAtPurchase,
-          purchasedAt: lastPurchase.order.createdAt,
-        }
-      : null,
+    lastPurchase: await getLastSuccessfulPurchaseForProduct(product.id, transaction),
   });
 }
 
@@ -476,7 +478,7 @@ async function createOrderForGroup({ group, list, actor, now, transaction }) {
     const orderItem = await OrderItem.create({
       orderId: order.id,
       productId: plannedItem.productId,
-      productVariationId: null,
+      productVariationId: plannedItem.productVariationId ?? null,
       quantity: plannedItem.quantity,
       priceAtPurchase: plannedItem.purchasePrice,
       totalPrice: (
@@ -585,6 +587,186 @@ async function addGroupToExistingOrder({ group, targetOrderId, list, actor, now,
   return { order, entries, merged: true };
 }
 
+async function processProcurementOrders({ list, items, orderTargets, actor, transaction, variationByProduct }) {
+  const plan = buildProcurementOrderGroups({ items, actor });
+  if (variationByProduct) {
+    for (const group of plan.groups) {
+      for (const item of group.items) item.productVariationId = variationByProduct.get(item.productId);
+    }
+  }
+  if (plan.groups.length === 0) {
+    const error = new Error(
+      'Нет готовых групп: выберите поставщика и укажите цену закупа'
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const supplierIds = plan.groups.map((group) => group.supplierId);
+  const productIds = plan.groups.flatMap((group) => (
+    group.items.map((item) => item.productId)
+  ));
+  const [suppliers, products, lifecyclePurchases] = await Promise.all([
+    Supplier.findAll({
+      where: { id: { [Op.in]: supplierIds }, isActive: true },
+      attributes: ['id', 'name'],
+      transaction,
+    }),
+    Product.findAll({
+      where: { id: { [Op.in]: productIds }, isActive: true },
+      attributes: ['id', 'lifecycleStatus'],
+      transaction,
+      lock: true,
+    }),
+    ProductLifecyclePurchase.findAll({
+      where: { productId: { [Op.in]: productIds } },
+      attributes: ['id', 'productId'],
+      transaction,
+      lock: true,
+    }),
+  ]);
+
+  if (suppliers.length !== supplierIds.length) {
+    const error = new Error('Один из выбранных поставщиков деактивирован');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (products.length !== productIds.length) {
+    const error = new Error('Один из товаров не найден или деактивирован');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const suppliersById = new Map(
+    suppliers.map((supplier) => [Number(supplier.id), supplier])
+  );
+  const productsById = new Map(
+    products.map((product) => [Number(product.id), product])
+  );
+  const lifecyclePurchaseByProductId = new Map(
+    lifecyclePurchases.map((purchase) => [Number(purchase.productId), purchase])
+  );
+  const createdOrders = [];
+  const pricedProductIds = new Set();
+  const now = new Date();
+
+  for (const group of plan.groups) {
+    const targetOrderId = orderTargets.get(group.supplierId);
+    const { order, entries, merged } = targetOrderId
+      ? await addGroupToExistingOrder({
+        group, targetOrderId, list, actor, now, transaction,
+      })
+      : await createOrderForGroup({ group, list, actor, now, transaction });
+
+    for (const { plannedItem, orderItem, consumed } of entries) {
+      if (consumed) {
+        // Количество влилось в существующую строку заявки, у которой уже есть своя позиция листа
+        await ProcurementListItem.destroy({
+          where: { id: plannedItem.procurementListItemId, procurementListId: list.id, orderItemId: null },
+          transaction,
+        });
+      } else {
+        const [updatedCount] = await ProcurementListItem.update(
+          { orderItemId: orderItem.id },
+          {
+            where: {
+              id: plannedItem.procurementListItemId,
+              procurementListId: list.id,
+              orderItemId: null,
+            },
+            transaction,
+          }
+        );
+        if (updatedCount !== 1) {
+          const error = new Error('Закупочный лист был изменён во время оформления');
+          error.statusCode = 409;
+          throw error;
+        }
+      }
+
+      const product = productsById.get(plannedItem.productId);
+
+      if (plannedItem.rememberSupplierPrice) {
+        await saveSupplierPrice({
+          product,
+          supplierId: group.supplierId,
+          price: plannedItem.purchasePrice,
+          actorId: actor.id,
+          source: 'procurement list',
+          metadata: { orderNumber: order.orderNumber, procurementListId: list.id },
+          transaction,
+          now,
+        });
+        pricedProductIds.add(plannedItem.productId);
+      }
+
+      if (
+        product.lifecycleStatus === PRODUCT_LIFECYCLE_STATUSES.PURCHASE
+        && !lifecyclePurchaseByProductId.has(plannedItem.productId)
+      ) {
+        const lifecyclePurchase = await ProductLifecyclePurchase.create({
+          productId: plannedItem.productId,
+          supplierId: group.supplierId,
+          orderId: order.id,
+          orderItemId: orderItem.id,
+          quantity: plannedItem.quantity,
+          purchasePrice: plannedItem.purchasePrice,
+          purchasedAt: now,
+          purchasedBy: actor.id,
+          notes: plannedItem.notes,
+        }, { transaction });
+        lifecyclePurchaseByProductId.set(plannedItem.productId, lifecyclePurchase);
+
+        await ProductActionHistory.create({
+          productId: plannedItem.productId,
+          actorId: actor.id,
+          actionType: 'purchase_marked',
+          fromStatus: PRODUCT_LIFECYCLE_STATUSES.PURCHASE,
+          toStatus: PRODUCT_LIFECYCLE_STATUSES.PURCHASE,
+          message: 'Initial product purchase marked from procurement list',
+          metadata: {
+            supplierId: group.supplierId,
+            quantity: plannedItem.quantity,
+            purchasePrice: plannedItem.purchasePrice,
+            orderNumber: order.orderNumber,
+            procurementListId: list.id,
+          },
+          createdAt: now,
+        }, { transaction });
+      }
+    }
+
+    const supplier = suppliersById.get(group.supplierId);
+    createdOrders.push({
+      id: order.id,
+      orderNumber: order.orderNumber,
+      totalAmount: order.totalAmount,
+      supplier: { id: supplier.id, name: supplier.name },
+      itemCount: group.items.length,
+      merged,
+    });
+  }
+
+  await syncProductCostPrices({
+    productIds: [...pricedProductIds],
+    actorId: actor.id,
+    transaction,
+    now,
+  });
+
+  const remainingItems = await ProcurementListItem.count({
+    where: { procurementListId: list.id, orderItemId: null },
+    transaction,
+  });
+  if (remainingItems === 0) {
+    await list.update({
+      status: PROCUREMENT_LIST_STATUSES.PROCESSED,
+      processedAt: now,
+    }, { transaction });
+  }
+  return { orders: createdOrders, blocked: plan.blocked };
+}
+
 async function createOrdersFromCurrentList(req, res) {
   const transaction = await sequelize.transaction();
   let transactionFinished = false;
@@ -611,177 +793,9 @@ async function createOrdersFromCurrentList(req, res) {
       transaction,
       lock: true,
     });
-    const plan = buildProcurementOrderGroups({ items, actor: req.user });
-    if (plan.groups.length === 0) {
-      const error = new Error(
-        'Нет готовых групп: выберите поставщика и укажите цену закупа'
-      );
-      error.statusCode = 400;
-      throw error;
-    }
-
-    const supplierIds = plan.groups.map((group) => group.supplierId);
-    const productIds = plan.groups.flatMap((group) => (
-      group.items.map((item) => item.productId)
-    ));
-    const [suppliers, products, lifecyclePurchases] = await Promise.all([
-      Supplier.findAll({
-        where: { id: { [Op.in]: supplierIds }, isActive: true },
-        attributes: ['id', 'name'],
-        transaction,
-      }),
-      Product.findAll({
-        where: { id: { [Op.in]: productIds }, isActive: true },
-        attributes: ['id', 'lifecycleStatus'],
-        transaction,
-        lock: true,
-      }),
-      ProductLifecyclePurchase.findAll({
-        where: { productId: { [Op.in]: productIds } },
-        attributes: ['id', 'productId'],
-        transaction,
-        lock: true,
-      }),
-    ]);
-
-    if (suppliers.length !== supplierIds.length) {
-      const error = new Error('Один из выбранных поставщиков деактивирован');
-      error.statusCode = 400;
-      throw error;
-    }
-    if (products.length !== productIds.length) {
-      const error = new Error('Один из товаров не найден или деактивирован');
-      error.statusCode = 400;
-      throw error;
-    }
-
-    const suppliersById = new Map(
-      suppliers.map((supplier) => [Number(supplier.id), supplier])
-    );
-    const productsById = new Map(
-      products.map((product) => [Number(product.id), product])
-    );
-    const lifecyclePurchaseByProductId = new Map(
-      lifecyclePurchases.map((purchase) => [Number(purchase.productId), purchase])
-    );
-    const createdOrders = [];
-    const pricedProductIds = new Set();
-    const now = new Date();
-
-    for (const group of plan.groups) {
-      const targetOrderId = orderTargets.get(group.supplierId);
-      const { order, entries, merged } = targetOrderId
-        ? await addGroupToExistingOrder({
-          group, targetOrderId, list, actor: req.user, now, transaction,
-        })
-        : await createOrderForGroup({ group, list, actor: req.user, now, transaction });
-
-      for (const { plannedItem, orderItem, consumed } of entries) {
-        if (consumed) {
-          // Количество влилось в существующую строку заявки, у которой уже есть своя позиция листа
-          await ProcurementListItem.destroy({
-            where: { id: plannedItem.procurementListItemId, procurementListId: list.id, orderItemId: null },
-            transaction,
-          });
-        } else {
-          const [updatedCount] = await ProcurementListItem.update(
-            { orderItemId: orderItem.id },
-            {
-              where: {
-                id: plannedItem.procurementListItemId,
-                procurementListId: list.id,
-                orderItemId: null,
-              },
-              transaction,
-            }
-          );
-          if (updatedCount !== 1) {
-            const error = new Error('Закупочный лист был изменён во время оформления');
-            error.statusCode = 409;
-            throw error;
-          }
-        }
-
-        const product = productsById.get(plannedItem.productId);
-
-        if (plannedItem.rememberSupplierPrice) {
-          await saveSupplierPrice({
-            product,
-            supplierId: group.supplierId,
-            price: plannedItem.purchasePrice,
-            actorId: req.user.id,
-            source: 'procurement list',
-            metadata: { orderNumber: order.orderNumber, procurementListId: list.id },
-            transaction,
-            now,
-          });
-          pricedProductIds.add(plannedItem.productId);
-        }
-
-        if (
-          product.lifecycleStatus === PRODUCT_LIFECYCLE_STATUSES.PURCHASE
-          && !lifecyclePurchaseByProductId.has(plannedItem.productId)
-        ) {
-          const lifecyclePurchase = await ProductLifecyclePurchase.create({
-            productId: plannedItem.productId,
-            supplierId: group.supplierId,
-            orderId: order.id,
-            orderItemId: orderItem.id,
-            quantity: plannedItem.quantity,
-            purchasePrice: plannedItem.purchasePrice,
-            purchasedAt: now,
-            purchasedBy: req.user.id,
-            notes: plannedItem.notes,
-          }, { transaction });
-          lifecyclePurchaseByProductId.set(plannedItem.productId, lifecyclePurchase);
-
-          await ProductActionHistory.create({
-            productId: plannedItem.productId,
-            actorId: req.user.id,
-            actionType: 'purchase_marked',
-            fromStatus: PRODUCT_LIFECYCLE_STATUSES.PURCHASE,
-            toStatus: PRODUCT_LIFECYCLE_STATUSES.PURCHASE,
-            message: 'Initial product purchase marked from procurement list',
-            metadata: {
-              supplierId: group.supplierId,
-              quantity: plannedItem.quantity,
-              purchasePrice: plannedItem.purchasePrice,
-              orderNumber: order.orderNumber,
-              procurementListId: list.id,
-            },
-            createdAt: now,
-          }, { transaction });
-        }
-      }
-
-      const supplier = suppliersById.get(group.supplierId);
-      createdOrders.push({
-        id: order.id,
-        orderNumber: order.orderNumber,
-        totalAmount: order.totalAmount,
-        supplier: { id: supplier.id, name: supplier.name },
-        itemCount: group.items.length,
-        merged,
-      });
-    }
-
-    await syncProductCostPrices({
-      productIds: [...pricedProductIds],
-      actorId: req.user.id,
-      transaction,
-      now,
+    const { orders, blocked } = await processProcurementOrders({
+      list, items, orderTargets, actor: req.user, transaction,
     });
-
-    const remainingItems = await ProcurementListItem.count({
-      where: { procurementListId: list.id, orderItemId: null },
-      transaction,
-    });
-    if (remainingItems === 0) {
-      await list.update({
-        status: PROCUREMENT_LIST_STATUSES.PROCESSED,
-        processedAt: now,
-      }, { transaction });
-    }
 
     await transaction.commit();
     transactionFinished = true;
@@ -791,8 +805,8 @@ async function createOrdersFromCurrentList(req, res) {
       message: 'Заявки поставщикам созданы',
       data: {
         ...await loadCurrentListData(),
-        orders: createdOrders,
-        blocked: plan.blocked,
+        orders,
+        blocked,
       },
     });
   } catch (error) {
@@ -806,5 +820,8 @@ module.exports = {
   createOrdersFromCurrentList,
   deleteCurrentListItem,
   getCurrentList,
+  getLastSuccessfulPurchaseForProduct,
+  getOrCreateCurrentList,
+  processProcurementOrders,
   updateCurrentListItem,
 };

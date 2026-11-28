@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { toast } from '../context/ToastContext';
 import productsApi from '../services/productsApi';
+import supplierSearchApi from '../services/supplierSearchApi';
 import procurementListsApi, {
   type ProcurementList,
   type ProcurementListItem,
@@ -50,6 +51,7 @@ type ItemRowProps = {
     purchasePrice: number | null
   ) => Promise<void>;
   onDelete: (item: ProcurementListItem) => Promise<void>;
+  onFindSupplier?: (item: ProcurementListItem) => Promise<void>;
 };
 
 const ProcurementItemRow: React.FC<ItemRowProps> = ({
@@ -59,6 +61,7 @@ const ProcurementItemRow: React.FC<ItemRowProps> = ({
   onSave,
   onSupplierChange,
   onDelete,
+  onFindSupplier,
 }) => {
   const [quantity, setQuantity] = useState(String(item.requestedQuantity));
   const [observedStock, setObservedStock] = useState(
@@ -299,6 +302,10 @@ const ProcurementItemRow: React.FC<ItemRowProps> = ({
           />
         </div>
       </div>
+      {onFindSupplier && (
+        <Button variant="ghost" size="sm" className="mt-2" leftIcon={PackageSearch}
+          disabled={busy} onClick={() => void onFindSupplier(item)}>Найти поставщика</Button>
+      )}
     </div>
   );
 };
@@ -330,6 +337,7 @@ export const ProcurementListPage: React.FC = () => {
 
   const canAccess = Boolean(user && ALLOWED_ROLES.has(user.role));
   const canCreateOrders = user?.role === 'admin' || user?.role === 'purchase_manager';
+  const canRequestSupplier = canCreateOrders || user?.role === 'warehouse_operator';
 
   const applyListData = useCallback((data: ProcurementListData) => {
     setList(data.list);
@@ -473,6 +481,18 @@ export const ProcurementListPage: React.FC = () => {
       toast.success('Позиция удалена');
     } catch (deleteError) {
       toast.error(getErrorMessage(deleteError, 'Не удалось удалить позицию'));
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleFindSupplier = async (item: ProcurementListItem) => {
+    setBusyItemId(item.id);
+    try {
+      await supplierSearchApi.create(item.product.id, item.id);
+      toast.success('Товар добавлен в срочный поиск поставщиков');
+    } catch (failure) {
+      toast.error(getErrorMessage(failure, 'Не удалось отправить товар в поиск'));
     } finally {
       setBusyItemId(null);
     }
@@ -892,6 +912,7 @@ export const ProcurementListPage: React.FC = () => {
                   onSave={handleSaveItem}
                   onSupplierChange={handleSupplierChange}
                   onDelete={handleDeleteItem}
+                  onFindSupplier={canRequestSupplier ? handleFindSupplier : undefined}
                 />
               ))
             )}

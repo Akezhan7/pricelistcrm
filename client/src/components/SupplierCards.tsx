@@ -128,7 +128,7 @@ export const SupplierCards: React.FC<SupplierCardsProps> = ({
 
   return (
     <div className={cn('flex flex-col flex-1', className)} style={{ minHeight: 0 }}>
-      <div className="supplier-cards-toolbar px-4 py-3 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center gap-3 bg-surface-inset/50 sticky top-0 z-10 shrink-0">
+      <div className="supplier-cards-toolbar px-4 py-3 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center gap-3 bg-surface-inset/50 md:sticky md:top-0 md:z-10 shrink-0">
         {canEdit && (
           <Button
             type="button"

@@ -285,7 +285,7 @@ const Orders: React.FC = () => {
 
       <div className="space-y-6">
         {/* Sticky header + filters (mobile) */}
-        <div className="sticky top-0 z-10 -mx-4 px-4 pt-1 pb-4 md:static md:mx-0 md:px-0 md:pt-0 md:pb-0 bg-surface-page/95 backdrop-blur-sm border-b border-border-subtle md:border-0 space-y-4 md:space-y-6">
+        <div className="-mx-4 px-4 pt-1 pb-4 md:mx-0 md:px-0 md:pt-0 md:pb-0 bg-surface-page border-b border-border-subtle md:border-0 space-y-4 md:space-y-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="text-h1 font-bold tracking-tight text-brand-black sm:text-display">

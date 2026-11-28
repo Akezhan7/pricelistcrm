@@ -1079,6 +1079,7 @@ export interface PartialConfirmationDto {
 
 
 export type CollectorTaskStatus = 'pending' | 'in_progress' | 'completed';
+export type CollectorTaskBucket = 'active' | 'completed';
 
 export interface CollectorTask {
   id: number;
@@ -1086,19 +1087,31 @@ export interface CollectorTask {
   order?: {
     id: number;
     orderNumber: string;
-    totalAmount: number;
-    supplier?: {
+    amountDue: number;
+    canRecordPayment: boolean;
+    settlementType: OrderSettlementType;
+    paymentStatus: PaymentStatus;
+    deliveryLocation: string | null;
+    supplier: {
       id: number;
       name: string;
-      address: string;
-      phone: string;
-      sectorId?: number;
-      rowId?: number;
-    };
-    items?: OrderItem[];
+      address: string | null;
+      phone: string | null;
+      whatsapp: string | null;
+      row: string | null;
+      sector: string | null;
+      container: string | null;
+      market: { name: string } | null;
+      sectorInfo: { name: string } | null;
+      rowInfo: { name: string } | null;
+    } | null;
+    items: Array<Pick<OrderItem, 'id' | 'productId' | 'quantity'> & {
+      product: Pick<NonNullable<OrderItem['product']>, 'id' | 'name' | 'internalName' | 'article' | 'image'> | null;
+      variation: Omit<NonNullable<OrderItem['variation']>, 'price'> | null;
+    }>;
   };
   assignedTo: number;
-  assignee?: {
+  collector?: {
     id: number;
     name: string;
   };

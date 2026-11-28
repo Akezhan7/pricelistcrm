@@ -86,7 +86,7 @@ const AppRoutes: React.FC = () => {
         path="/orders"
         element={
           <ProtectedRoute>
-            <Orders />
+            {user?.role === 'collector' ? <Navigate to="/collector/tasks" replace /> : <Orders />}
           </ProtectedRoute>
         }
       />
@@ -95,7 +95,7 @@ const AppRoutes: React.FC = () => {
         path="/orders/:id"
         element={
           <ProtectedRoute>
-            <OrderDetails />
+            {user?.role === 'collector' ? <Navigate to="/collector/tasks" replace /> : <OrderDetails />}
           </ProtectedRoute>
         }
       />

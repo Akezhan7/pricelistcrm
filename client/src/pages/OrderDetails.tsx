@@ -601,7 +601,7 @@ const OrderDetails: React.FC = () => {
         />
       )}
 
-      <div className="pb-24 md:pb-0 space-y-5 lg:space-y-6">
+      <div className="space-y-5 lg:space-y-6">
         {!order.supplierId && (
           <Alert variant="info" title="Поставщик не назначен">
             Это черновик закупки. Назначьте поставщика через редактирование заявки, чтобы
@@ -615,7 +615,7 @@ const OrderDetails: React.FC = () => {
         )}
 
         {/* Sticky hero header — Orders V7 pattern */}
-        <div className="sticky top-0 z-10 -mx-4 px-4 pt-1 pb-4 md:static md:mx-0 md:px-0 md:pt-0 md:pb-0 bg-surface-page/95 backdrop-blur-sm border-b border-border-subtle md:border-0 space-y-4">
+        <div className="-mx-4 px-4 pt-1 pb-4 md:mx-0 md:px-0 md:pt-0 md:pb-0 bg-surface-page border-b border-border-subtle md:border-0 space-y-4">
           <Button
             variant="ghost"
             size="sm"
@@ -700,6 +700,67 @@ const OrderDetails: React.FC = () => {
             </CardBody>
           </Card>
         </div>
+
+        {/* Mobile order actions */}
+        {headerActions.length > 0 && (
+          <div className="md:hidden rounded-card border border-border-subtle bg-brand-white">
+            <div className="flex items-center gap-2 p-3 max-w-lg mx-auto">
+              {(primaryActions.length > 0 ? primaryActions : headerActions).slice(0, 2).map((action) => (
+                <Button
+                  key={action.key}
+                  size="md"
+                  variant={action.variant ?? 'primary'}
+                  leftIcon={action.icon}
+                  onClick={action.onClick}
+                  loading={action.loading}
+                  disabled={action.disabled}
+                  fullWidth
+                  className={cn('flex-1 min-h-11', action.className)}
+                >
+                  <span className="truncate">{action.label}</span>
+                </Button>
+              ))}
+              {(secondaryActions.length > 0 || primaryActions.length > 2) && (
+                <div className="relative shrink-0" ref={actionsMenuRef}>
+                  <Button
+                    variant="outline"
+                    size="md"
+                    leftIcon={MoreVertical}
+                    onClick={() => setShowActionsMenu((prev) => !prev)}
+                    aria-expanded={showActionsMenu}
+                    aria-haspopup="menu"
+                    className="min-h-11 min-w-11 px-3"
+                  >
+                    <span className="sr-only">Ещё действия</span>
+                  </Button>
+                  {showActionsMenu && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full z-20 mt-2 min-w-[14rem] max-h-[60vh] overflow-y-auto rounded-xl border border-border-subtle bg-brand-white py-1 shadow-card"
+                    >
+                      {[...primaryActions.slice(2), ...secondaryActions].map((action) => (
+                        <button
+                          key={action.key}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            action.onClick();
+                            setShowActionsMenu(false);
+                          }}
+                          disabled={action.disabled || action.loading}
+                          className="flex w-full items-center gap-2 px-4 py-3 min-h-11 text-sm text-brand-black hover:bg-surface-inset disabled:opacity-50 transition-colors duration-200 text-left"
+                        >
+                          <action.icon className="w-4 h-4 flex-shrink-0 text-text-muted" />
+                          {action.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {order.type !== 'return' && <SupplierOrderApprovalPanel order={order} onChanged={loadOrder} onStateChange={setApprovalGate} />}
 
@@ -1227,66 +1288,6 @@ const OrderDetails: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile bottom action bar */}
-      {headerActions.length > 0 && (
-        <div className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-brand-white/95 backdrop-blur-md pb-safe shadow-[0_-4px_20px_rgba(0,0,0,0.08)]">
-          <div className="flex items-center gap-2 p-3 max-w-lg mx-auto">
-            {(primaryActions.length > 0 ? primaryActions : headerActions).slice(0, 2).map((action) => (
-              <Button
-                key={action.key}
-                size="md"
-                variant={action.variant ?? 'primary'}
-                leftIcon={action.icon}
-                onClick={action.onClick}
-                loading={action.loading}
-                disabled={action.disabled}
-                fullWidth
-                className={cn('flex-1 min-h-11', action.className)}
-              >
-                <span className="truncate">{action.label}</span>
-              </Button>
-            ))}
-            {(secondaryActions.length > 0 || primaryActions.length > 2) && (
-              <div className="relative shrink-0" ref={actionsMenuRef}>
-                <Button
-                  variant="outline"
-                  size="md"
-                  leftIcon={MoreVertical}
-                  onClick={() => setShowActionsMenu((prev) => !prev)}
-                  aria-expanded={showActionsMenu}
-                  aria-haspopup="menu"
-                  className="min-h-11 min-w-11 px-3"
-                >
-                  <span className="sr-only">Ещё действия</span>
-                </Button>
-                {showActionsMenu && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 bottom-full z-50 mb-2 min-w-[14rem] max-h-[60vh] overflow-y-auto rounded-xl border border-border-subtle bg-brand-white py-1 shadow-card"
-                  >
-                    {[...primaryActions.slice(2), ...secondaryActions].map((action) => (
-                      <button
-                        key={action.key}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          action.onClick();
-                          setShowActionsMenu(false);
-                        }}
-                        disabled={action.disabled || action.loading}
-                        className="flex w-full items-center gap-2 px-4 py-3 min-h-11 text-sm text-brand-black hover:bg-surface-inset disabled:opacity-50 transition-colors duration-200 text-left"
-                      >
-                        <action.icon className="w-4 h-4 flex-shrink-0 text-text-muted" />
-                        {action.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
       </div>
 
       {order && (

@@ -20,8 +20,6 @@ interface SupplierProductsPanelProps {
   onOrderSuccess?: () => void;
   canCreate?: boolean;
   canEdit?: boolean;
-  /** На экранах без нижней tab bar (например, детали поставщика) */
-  mobileActionBarAtBottom?: boolean;
   /** Скрыть дублирующий заголовок «Поставщик {name}» (страница деталей) */
   showSupplierHeader?: boolean;
   /** Плотная сетка на странице деталей; список по умолчанию */
@@ -33,7 +31,6 @@ export const SupplierProductsPanel: React.FC<SupplierProductsPanelProps> = ({
   onOrderSuccess,
   canCreate = true,
   canEdit = false,
-  mobileActionBarAtBottom = false,
   showSupplierHeader = true,
   layout = 'list',
 }) => {
@@ -128,7 +125,6 @@ export const SupplierProductsPanel: React.FC<SupplierProductsPanelProps> = ({
         className={cn(
           'flex-1 flex flex-col p-4 min-h-0',
           layout === 'grid' && 'max-md:flex-none',
-          canCreate && 'max-md:pb-28'
         )}
       >
         {canEdit && (
@@ -179,10 +175,7 @@ export const SupplierProductsPanel: React.FC<SupplierProductsPanelProps> = ({
         <div
           className={cn(
             'border-t border-border-subtle bg-brand-white/95 backdrop-blur-md',
-            'p-4 max-md:p-3 md:relative',
-            'max-md:fixed max-md:inset-x-0 max-md:z-40',
-            mobileActionBarAtBottom ? 'max-md:bottom-0 max-md:pb-safe' : 'max-md:bottom-above-tab-bar',
-            'max-md:shadow-[0_-4px_20px_rgba(0,0,0,0.08)]'
+            'p-4 max-md:p-3 md:relative'
           )}
         >
           {selectedCount > 0 && (

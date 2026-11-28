@@ -238,7 +238,7 @@ export const WarehouseReceipt: React.FC = () => {
 
   return (
     <Layout>
-      <div className="space-y-6 pb-24 md:pb-6">
+      <div className="space-y-6 md:pb-6">
         <PageHeader
           title="Приёмка товара"
           description="Сверка и приём товара от поставщиков"
@@ -512,15 +512,7 @@ export const WarehouseReceipt: React.FC = () => {
               </CardBody>
             </Card>
 
-            {/* Mobile sticky action bar */}
-            <div
-              className={cn(
-                'md:hidden fixed bottom-0 left-0 right-0 z-40',
-                'bg-brand-white/95 backdrop-blur-sm border-t border-border-subtle',
-                'p-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
-                'flex flex-col gap-2'
-              )}
-            >
+            <div className="flex flex-col gap-2 rounded-card border border-border-subtle bg-brand-white p-4 md:hidden">
               <Button
                 variant="primary"
                 size="lg"

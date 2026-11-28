@@ -12,6 +12,7 @@ interface LayoutProps {
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   fullHeight?: boolean;
+  footer?: React.ReactNode;
 }
 
 const PAGE_TITLES: Record<string, string> = {
@@ -24,7 +25,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/price-list': 'Прайс',
   '/stock': 'Остатки на складе',
   '/categories': 'Категории',
-  '/collector/tasks': 'Задания сборщиков',
+  '/collector/tasks': 'Сбор заявок',
   '/warehouse/receipt': 'Приёмка товара',
   '/map': 'Карта Plastkrep',
   '/users': 'Пользователи',
@@ -45,6 +46,7 @@ export const Layout: React.FC<LayoutProps> = ({
   searchQuery,
   onSearchChange,
   fullHeight = false,
+  footer,
 }) => {
   const { isSidebarCollapsed, isMobile, toggleMobileMenu } = useUI();
   const location = useLocation();
@@ -52,16 +54,16 @@ export const Layout: React.FC<LayoutProps> = ({
   const pageTitle = useMemo(() => resolvePageTitle(location.pathname), [location.pathname]);
 
   return (
-    <div className="flex h-screen bg-surface-page overflow-hidden">
+    <div className="flex h-screen max-md:h-[100dvh] bg-surface-page overflow-hidden">
       <Sidebar searchQuery={searchQuery} onSearchChange={onSearchChange} />
 
       <main
         className={cn(
           'flex-1 flex flex-col overflow-hidden transition-[margin] duration-300 min-w-0',
-          !isMobile && (isSidebarCollapsed ? 'md:ml-20' : 'md:ml-64')
+          !isMobile && (isSidebarCollapsed ? 'md:ml-20' : 'md:ml-64'),
         )}
       >
-        <header className="md:hidden flex-shrink-0 flex items-center gap-2 px-3 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] bg-brand-white border-b border-border shadow-sm z-30">
+        <header className="md:hidden flex-shrink-0 flex items-center gap-2 px-3 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] bg-brand-white border-b border-border shadow-sm">
           <button
             type="button"
             onClick={toggleMobileMenu}
@@ -81,20 +83,23 @@ export const Layout: React.FC<LayoutProps> = ({
           <div className="h-9 w-9 flex-shrink-0" aria-hidden="true" />
         </header>
 
-        <OrderDraftBanner />
+        {!isMobile && <OrderDraftBanner />}
 
         {fullHeight ? (
-          <div className="flex-1 p-4 md:p-6 overflow-y-auto md:overflow-hidden max-md:pb-tab-bar">
+          <div className="min-h-0 flex-1 p-4 md:p-6 overflow-y-auto overscroll-y-contain md:overflow-hidden">
+            {isMobile && <OrderDraftBanner />}
             <div className="min-h-full md:h-full max-w-[1600px] mx-auto w-full">{children}</div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto overscroll-y-contain">
-            <div className="p-4 md:p-6 max-w-[1600px] mx-auto w-full max-md:pb-tab-bar">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+            {isMobile && <OrderDraftBanner />}
+            <div className="p-4 md:p-6 max-w-[1600px] mx-auto w-full">{children}</div>
           </div>
         )}
+        {footer}
+        <MobileTabBar />
       </main>
 
-      <MobileTabBar />
     </div>
   );
 };

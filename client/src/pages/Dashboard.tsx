@@ -218,7 +218,7 @@ export const Dashboard: React.FC = () => {
     <Layout searchQuery={searchQuery} onSearchChange={setSearchQuery} fullHeight>
       <div className="dashboard-workspace flex flex-col h-full gap-4 lg:gap-5 min-h-0">
         {/* Command center header */}
-        <div className="dashboard-command-header sticky top-0 z-10 -mx-4 px-4 py-3 lg:py-0 lg:static lg:mx-0 lg:px-0 bg-surface-page/95 backdrop-blur-sm border-b border-border-subtle lg:border-0 space-y-4 shrink-0">
+        <div className="dashboard-command-header -mx-4 px-4 py-3 lg:py-0 lg:mx-0 lg:px-0 bg-surface-page border-b border-border-subtle lg:border-0 space-y-4 shrink-0">
           <div className="dashboard-title-row flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex items-center gap-2 mb-1">

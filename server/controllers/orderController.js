@@ -1274,6 +1274,40 @@ exports.changeSettlementType = async (req, res) => {
  * PATCH /api/orders/:id/payment
  * Доступ: admin, purchase_manager, accountant
  */
+exports.recordOrderCashPayment = async function recordOrderCashPayment({
+  order, paymentAmount, newPaidAmount, actorId, comment, receiptUrl = null, collectorTaskId = null, transaction,
+}) {
+  const now = new Date();
+  const payment = await Payment.create({
+    supplierId: order.supplierId,
+    amount: paymentAmount.toFixed(2),
+    paymentDate: now,
+    paymentMethod: 'Наличные',
+    comment: comment || `Оплата по заявке ${order.orderNumber}`,
+    createdBy: actorId,
+    relatedOrderIds: [order.id],
+    receiptUrl,
+    collectorTaskId,
+  }, { transaction });
+
+  const oldPaymentStatus = order.paymentStatus;
+  order.paidAmount = newPaidAmount.toFixed(2);
+  order.paymentStatus = calculatePaymentStatus(order);
+  await order.save({ transaction });
+
+  await OrderStatusHistory.create({
+    orderId: order.id,
+    oldStatus: order.status,
+    newStatus: order.status,
+    changedBy: actorId,
+    comment: `Зарегистрирована оплата: ${paymentAmount.toFixed(2)} тенге. ${oldPaymentStatus !== order.paymentStatus ? `Статус оплаты изменен с "${oldPaymentStatus}" на "${order.paymentStatus}". ` : ''}${comment ? 'Комментарий: ' + comment : ''}`,
+    changedAt: now,
+  }, { transaction });
+
+  await recalculateSupplierDebt(order.supplierId, { transaction });
+  return payment;
+};
+
 exports.updatePayment = async (req, res) => {
   const transaction = await sequelize.transaction();
   let transactionFinished = false;
@@ -1359,38 +1393,11 @@ exports.updatePayment = async (req, res) => {
       });
     }
 
-    // Создание записи о платеже в таблице Payment
-    const payment = await Payment.create({
-      supplierId: order.supplierId,
-      amount: paymentAmount.toFixed(2),
-      paymentDate: new Date(),
-      paymentMethod: 'Наличные', // По умолчанию, можно добавить поле в запрос
-      comment: comment || `Оплата по заявке ${order.orderNumber}`,
-      createdBy: req.user.id,
-      relatedOrderIds: [order.id],
-      receiptUrl: req.file ? `/uploads/${req.file.filename}` : null,
-    }, { transaction });
-
-    // Обновление оплаты
-    order.paidAmount = newPaidAmount.toFixed(2);
-    
-    // Автоматическое обновление статуса оплаты
     const oldPaymentStatus = order.paymentStatus;
-    order.paymentStatus = calculatePaymentStatus(order);
-
-    await order.save({ transaction });
-
-    // Создание записи в истории о платеже (всегда, независимо от изменения статуса)
-    await OrderStatusHistory.create({
-      orderId: order.id,
-      oldStatus: order.status, // Статус заявки остается тем же
-      newStatus: order.status,
-      changedBy: req.user.id,
-      comment: `Зарегистрирована оплата: ${paymentAmount.toFixed(2)} тенге. ${oldPaymentStatus !== order.paymentStatus ? `Статус оплаты изменен с "${oldPaymentStatus}" на "${order.paymentStatus}". ` : ''}${comment ? 'Комментарий: ' + comment : ''}`,
-      changedAt: new Date()
-    }, { transaction });
-
-    await recalculateSupplierDebt(order.supplierId, { transaction });
+    const payment = await exports.recordOrderCashPayment({
+      order, paymentAmount, newPaidAmount, actorId: req.user.id, comment,
+      receiptUrl: req.file ? `/uploads/${req.file.filename}` : null, transaction,
+    });
     const updatedOrder = await Order.findByPk(order.id, {
       transaction,
       include: [

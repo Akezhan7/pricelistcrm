@@ -29,7 +29,7 @@ export const OrderDraftBanner: React.FC = () => {
   const continueLabel = draft.origin === 'modal' ? 'Открыть' : 'Продолжить';
 
   return (
-    <div className="sticky top-0 z-20 flex-shrink-0 bg-brand-white border-b border-border shadow-sm">
+    <div className="md:sticky md:top-0 md:z-20 flex-shrink-0 bg-brand-white border-b border-border shadow-sm">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 md:px-6 py-3 border-l-4 border-brand-yellow max-w-[1600px] mx-auto w-full">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-yellow/15 flex-shrink-0">

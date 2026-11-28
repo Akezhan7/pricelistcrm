@@ -8,7 +8,14 @@ const supplierApproval = require('../controllers/supplierOrderApprovalController
 const { ORDER_STATUSES } = require('../services/orderStatusPolicyService');
 const { removeUploadedFile, uploadReceiptFile } = require('../middleware/upload');
 
-router.get('/:id/supplier-requests', auth, supplierApproval.history);
+const requireOrderAccess = (req, res, next) => {
+  if (req.user.role === 'collector') {
+    return res.status(403).json({ success: false, message: 'Заявки сборщика доступны в разделе «Сбор заявок»' });
+  }
+  next();
+};
+
+router.get('/:id/supplier-requests', auth, requireOrderAccess, supplierApproval.history);
 router.post('/:id/supplier-requests', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.publish);
 router.post('/:id/supplier-requests/:requestId/decision', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.decide);
 
@@ -31,6 +38,7 @@ const handleValidationErrors = (req, res, next) => {
 
 router.get('/',
   auth,
+  requireOrderAccess,
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
   query('status').optional().isIn(ORDER_STATUSES),
@@ -73,6 +81,7 @@ router.patch('/:id/status',
 
 router.get('/:id/status-options',
   auth,
+  requireOrderAccess,
   param('id').isInt(),
   handleValidationErrors,
   orderController.getOrderStatusOptions
@@ -101,6 +110,7 @@ router.patch('/:id/settlement',
 
 router.get('/:id',
   auth,
+  requireOrderAccess,
   param('id').isInt(),
   handleValidationErrors,
   orderController.getOrderById
@@ -138,6 +148,7 @@ router.delete('/:id',
 // GET /api/orders/:id/payments - Получить историю платежей по заказу
 router.get('/:id/payments',
   auth,
+  requireOrderAccess,
   param('id').isInt(),
   handleValidationErrors,
   orderController.getOrderPayments
@@ -160,6 +171,7 @@ router.patch('/:id/update-prices',
 // GET /api/orders/:id/whatsapp-message - Получить текст сообщения для WhatsApp
 router.get('/:id/whatsapp-message',
   auth,
+  requireOrderAccess,
   param('id').isInt(),
   query('useInternalNames').optional().isBoolean(),
   handleValidationErrors,
@@ -216,7 +228,7 @@ router.post('/:id/assign-collector',
 // PUT /api/orders/:id/collect - Отметить товар как собранный
 router.put('/:id/collect',
   auth,
-  checkRole(['admin', 'collector', 'warehouse_operator']),
+  checkRole(['admin', 'warehouse_operator']),
   param('id').isInt(),
   body('notes').optional().isString().trim(),
   handleValidationErrors,

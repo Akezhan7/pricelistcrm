@@ -42,6 +42,8 @@ const ProcurementListItem = require('./ProcurementListItem');
 const SupplierPortalAccount = require('./SupplierPortalAccount');
 const SupplierOrderRequest = require('./SupplierOrderRequest');
 const SupplierResponseNotification = require('./SupplierResponseNotification');
+const SupplierSearchTask = require('./SupplierSearchTask');
+const CollectorCashMovement = require('./CollectorCashMovement');
 
 // Импортируем связи (все связи определены в associations.js)
 require('./associations');
@@ -90,4 +92,6 @@ module.exports = {
   SupplierPortalAccount,
   SupplierOrderRequest,
   SupplierResponseNotification,
+  SupplierSearchTask,
+  CollectorCashMovement,
 };

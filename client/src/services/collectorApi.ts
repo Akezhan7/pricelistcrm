@@ -1,66 +1,56 @@
 import api from '../utils/api';
-import type { CollectorTask, CollectorTasksResponse, UpdateCollectorTaskDto, ApiResponse } from '../types';
+import type { ApiResponse, CollectorTaskBucket, CollectorTasksResponse } from '../types';
 
-class CollectorApi {
-  private baseUrl = '/collector';
+const tasksUrl = '/collector/tasks';
+const cashUrl = '/collector/cash';
 
-  async getMyTasks(params?: {
-    status?: 'pending' | 'in_progress' | 'completed';
-    page?: number;
-    limit?: number;
-  }): Promise<CollectorTasksResponse> {
-    const queryParams = new URLSearchParams();
+export type CollectorCashMovementType = 'issue' | 'return';
+export type CollectorCashSummaryData = {
+  totals: { purchases: number; plannedCash: number; issued: number; paid: number; returned: number; balance: number };
+  collectors: Array<{ id: number; name: string }>;
+  movements: Array<{ id: number; collectorId: number; amount: string; type: CollectorCashMovementType; createdAt: string }>;
+};
+export type CollectorCashMovementInput = {
+  collectorId: number; day: string; type: CollectorCashMovementType; amount: string; requestId: string;
+};
 
-    if (params?.status) queryParams.append('status', params.status);
-    if (params?.page) queryParams.append('page', params.page.toString());
-    if (params?.limit) queryParams.append('limit', params.limit.toString());
-
-    const url = queryParams.toString() ? `${this.baseUrl}/tasks?${queryParams}` : `${this.baseUrl}/tasks`;
-    const response = await api.get<ApiResponse<CollectorTasksResponse>>(url);
-
-    if (!response.data.success || !response.data.data) {
-      throw new Error(response.data.message || 'Ошибка получения заданий');
+const collectorApi = {
+  async getMyTasks(
+    params: { bucket: CollectorTaskBucket; day: string; page: number },
+    signal: AbortSignal,
+  ): Promise<CollectorTasksResponse> {
+    const { data } = await api.get<ApiResponse<CollectorTasksResponse>>(tasksUrl, { params, signal });
+    if (!data.success || !data.data) {
+      throw new Error(data.message || 'Не удалось загрузить заявки');
     }
+    return data.data;
+  },
 
-    return response.data.data;
-  }
+  async startTask(taskId: number): Promise<void> {
+    await api.put(`${tasksUrl}/${taskId}/start`, {});
+  },
 
-  async startTask(taskId: number): Promise<CollectorTask> {
-    const response = await api.put<ApiResponse<CollectorTask>>(`${this.baseUrl}/tasks/${taskId}/start`);
+  async completeTask(taskId: number): Promise<void> {
+    await api.put(`${tasksUrl}/${taskId}/complete`, {});
+  },
 
-    if (!response.data.success || !response.data.data) {
-      throw new Error(response.data.message || 'Ошибка запуска задания');
-    }
+  async reportDiscrepancy(taskId: number, comment: string): Promise<void> {
+    await api.post(`${tasksUrl}/${taskId}/discrepancies`, { comment });
+  },
 
-    return response.data.data;
-  }
+  async markPaid(taskId: number, expectedAmount: number): Promise<void> {
+    await api.post(`${tasksUrl}/${taskId}/payment`, { expectedAmount });
+  },
 
-  async completeTask(taskId: number, data?: UpdateCollectorTaskDto): Promise<CollectorTask> {
-    const response = await api.put<ApiResponse<CollectorTask>>(
-      `${this.baseUrl}/tasks/${taskId}/complete`,
-      data
-    );
+  async getCashSummary(day: string, collectorId: number | undefined, signal: AbortSignal): Promise<CollectorCashSummaryData> {
+    const { data } = await api.get<ApiResponse<CollectorCashSummaryData>>(cashUrl, { params: { day, collectorId }, signal });
+    if (!data.data) throw new Error(data.message || 'Не удалось загрузить сводку');
+    return data.data;
+  },
 
-    if (!response.data.success || !response.data.data) {
-      throw new Error(response.data.message || 'Ошибка завершения задания');
-    }
+  async recordCashMovement(input: CollectorCashMovementInput): Promise<void> {
+    await api.post(cashUrl, input);
+  },
+};
 
-    return response.data.data;
-  }
-
-  async updateTask(taskId: number, data: UpdateCollectorTaskDto): Promise<CollectorTask> {
-    const response = await api.put<ApiResponse<CollectorTask>>(
-      `${this.baseUrl}/tasks/${taskId}`,
-      data
-    );
-
-    if (!response.data.success || !response.data.data) {
-      throw new Error(response.data.message || 'Ошибка обновления задания');
-    }
-
-    return response.data.data;
-  }
-}
-
-const collectorApi = new CollectorApi();
 export default collectorApi;

@@ -366,7 +366,7 @@ export const ProductList: React.FC<ProductListProps> = ({
     <div className={cn('flex flex-col flex-1', className)} style={{ minHeight: 0 }}>
       <div
         className={cn(
-          'product-list-toolbar px-4 py-3 border-b border-border-subtle grid grid-cols-1 gap-3 bg-surface-page/95 backdrop-blur-sm sticky top-0 z-10 shrink-0',
+          'product-list-toolbar px-4 py-3 border-b border-border-subtle grid grid-cols-1 gap-3 bg-surface-page md:bg-surface-page/95 md:backdrop-blur-sm md:sticky md:top-0 md:z-10 shrink-0',
           !compact &&
             'md:grid-cols-[repeat(2,minmax(0,1fr))] xl:grid-cols-[auto_auto_minmax(11rem,13rem)_minmax(11rem,13rem)] xl:items-center 2xl:grid-cols-[auto_auto_minmax(11rem,13rem)_minmax(11rem,13rem)_minmax(18rem,1fr)]'
         )}
