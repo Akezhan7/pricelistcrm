@@ -1,7 +1,7 @@
 const { Op } = require('sequelize');
 const { ProcurementListItem, ProcurementList, ProductLifecyclePurchase, ProductActionHistory } = require('../models');
 
-const releaseOrderItemLinks = async ({ order, orderItemIds, actorId, transaction }) => {
+const releaseOrderItemLinks = async ({ order, orderItemIds, actorId, transaction, clearSelectedSupplier = false }) => {
   if (orderItemIds.length === 0) return;
 
   const [linkedProcurementItems, lifecyclePurchases] = await Promise.all([
@@ -30,9 +30,13 @@ const releaseOrderItemLinks = async ({ order, orderItemIds, actorId, transaction
     if (targetList) await targetList.update({ status: 'open', processedAt: null }, { transaction });
   }
 
+  const releasedFields = {
+    orderItemId: null,
+    ...(clearSelectedSupplier ? { selectedSupplierId: null, purchasePrice: null } : {}),
+  };
   for (const item of linkedProcurementItems) {
     if (!targetList) {
-      await item.update({ orderItemId: null }, { transaction });
+      await item.update(releasedFields, { transaction });
       continue;
     }
     // Товар могли добавить в лист заново после оформления — тогда ждущая позиция уже есть.
@@ -48,9 +52,9 @@ const releaseOrderItemLinks = async ({ order, orderItemIds, actorId, transaction
     });
     if (duplicate) await item.destroy({ transaction });
     else if (Number(item.procurementListId) === Number(targetList.id)) {
-      await item.update({ orderItemId: null }, { transaction });
+      await item.update(releasedFields, { transaction });
     } else {
-      await item.update({ procurementListId: targetList.id, orderItemId: null }, { transaction });
+      await item.update({ ...releasedFields, procurementListId: targetList.id }, { transaction });
     }
   }
 

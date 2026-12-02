@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useSupplierResponseInbox } from '../context/SupplierResponseInbox';
 import {
   ArrowLeft,
   Phone,
@@ -106,6 +107,8 @@ const FinanceStat: React.FC<FinanceStatProps> = ({ label, value, valueClassName 
 
 const OrderDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { hash, key: locationKey } = useLocation();
+  const supplierInbox = useSupplierResponseInbox();
   const navigate = useNavigate();
   const { user } = useAuth();
   const toast = useToast();
@@ -762,7 +765,13 @@ const OrderDetails: React.FC = () => {
           </div>
         )}
 
-        {order.type !== 'return' && <SupplierOrderApprovalPanel order={order} onChanged={loadOrder} onStateChange={setApprovalGate} />}
+        {order.type !== 'return' && (
+          <SupplierOrderApprovalPanel order={order}
+            onChanged={() => { supplierInbox?.refresh(); return loadOrder(); }}
+            onStateChange={setApprovalGate}
+            focusKey={hash === '#supplier-approval' ? locationKey : undefined}
+          />
+        )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:gap-6">
         {/* Основная информация */}

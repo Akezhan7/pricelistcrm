@@ -31,7 +31,8 @@ export const SupplierPortalOrderDetails: React.FC = () => {
   useEffect(() => { void load(); }, [load]);
   const latest = requests[0];
   const request = requests.find((row) => row.id === selected) || latest;
-  const editable = request && request.id === latest?.id && request.status === 'awaiting_supplier';
+  const lateReply = request?.status === 'manual' && !request.responseSnapshot;
+  const editable = request && request.id === latest?.id && (request.status === 'awaiting_supplier' || lateReply);
   const isHistorical = request && request.id !== latest?.id;
   const originalTotal = request?.requestSnapshot.items.reduce((sum, item) => sum + Math.round(Number(item.unitPrice) * 100) * item.quantity, 0) || 0;
   const offeredTotal = request?.responseSnapshot?.reduce((sum, item) => sum + (item.availability === 'unavailable' ? 0 : Math.round(Number(item.unitPrice) * 100) * item.quantity), 0);
@@ -51,6 +52,7 @@ export const SupplierPortalOrderDetails: React.FC = () => {
       {isHistorical && <Alert variant="warning" title="Вы просматриваете предыдущую редакцию"><Button variant="outline" size="sm" onClick={() => setSelected(latest.id)}>Открыть актуальную редакцию</Button></Alert>}
       {request.requestSnapshot.publicComment && <details className="group rounded-xl border border-border-subtle border-l-[3px] border-l-brand-yellow bg-brand-white p-4"><summary className="flex cursor-pointer list-none items-start gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yellow [&::-webkit-details-marker]:hidden"><MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" aria-hidden /><span className="min-w-0 flex-1"><span className="block text-caption font-semibold">Комментарий закупщика</span><span className="mt-1 block truncate text-caption text-text-muted group-open:hidden">{request.requestSnapshot.publicComment}</span></span><ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-text-muted transition-transform group-open:rotate-180" aria-hidden /></summary><p className="mt-2 whitespace-pre-wrap break-words pl-7 text-body leading-relaxed text-text-muted">{request.requestSnapshot.publicComment}</p></details>}
       {request.decisionReason && <Alert variant="warning" title="Решение закупщика"><p className="whitespace-pre-wrap break-words">{request.decisionReason}</p></Alert>}
+      {lateReply && editable && <p className="text-body text-text-muted">Менеджер уже зафиксировал условия. Ваш ответ сохранится для сверки.</p>}
       {editable ? <SupplierResponseForm key={request.id} request={request} onSubmit={async (items) => {
         try { await supplierPortalApi.respond(Number(id), request.id, items); }
         catch (err) {

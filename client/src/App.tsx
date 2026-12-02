@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'r
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { UIProvider } from './context/UIContext';
 import { ToastProvider } from './context/ToastContext';
+import { SupplierResponseInboxProvider } from './context/SupplierResponseInbox';
 import { ConfirmDialogProvider } from './context/ConfirmDialogContext';
 import { Spinner } from './components/ui/Spinner';
 import { ProtectedRoute } from './components/ProtectedRoute';
@@ -259,7 +260,7 @@ function ApplicationSurface() {
     <AuthProvider>
       <UIProvider>
         <OrderDraftProvider>
-          <AppRoutes />
+          <SupplierResponseInboxProvider><AppRoutes /></SupplierResponseInboxProvider>
           <CreateOrderModal />
         </OrderDraftProvider>
       </UIProvider>

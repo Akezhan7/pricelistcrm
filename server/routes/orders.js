@@ -15,9 +15,12 @@ const requireOrderAccess = (req, res, next) => {
   next();
 };
 
+router.get('/supplier-responses/pending', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.pendingResponses);
 router.get('/:id/supplier-requests', auth, requireOrderAccess, supplierApproval.history);
 router.post('/:id/supplier-requests', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.publish);
 router.post('/:id/supplier-requests/:requestId/decision', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.decide);
+router.get('/:id/supplier-manual', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.manualDraft);
+router.post('/:id/supplier-manual', auth, checkRole(['admin', 'purchase_manager']), supplierApproval.confirmManually);
 
 const handleValidationErrors = (req, res, next) => {
   const errors = validationResult(req);

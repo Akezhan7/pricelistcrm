@@ -7,6 +7,8 @@ import { formatPriceKZT } from '../utils/format';
 import { cn } from '../utils/cn';
 import { SupplierRequest, SupplierResponseItem } from '../types/supplierPortal';
 
+const MAX_ORDER_ITEM_QUANTITY = 2147483647;
+
 const availabilityOptions = [
   { value: 'available', label: 'Есть' },
   { value: 'unavailable', label: 'Нет' },
@@ -42,7 +44,7 @@ export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit
   return <form className="grid items-start gap-6 pb-28 2xl:grid-cols-[minmax(0,1fr)_17rem] 2xl:pb-0" onSubmit={async (event) => {
     event.preventDefault(); if (submitting.current) return;
     submitting.current = true;
-    const valid = rows.every((row, index) => row.availability === 'unavailable' || (Number.isInteger(row.quantity) && row.quantity > 0 && row.quantity <= request.requestSnapshot.items[index].quantity && /^\d+(?:\.\d{1,2})?$/.test(row.unitPrice) && (row.availability !== 'replacement' || row.replacementDescription.trim())));
+    const valid = rows.every((row) => row.availability === 'unavailable' || (Number.isInteger(row.quantity) && row.quantity > 0 && row.quantity <= MAX_ORDER_ITEM_QUANTITY && /^\d+(?:\.\d{1,2})?$/.test(row.unitPrice) && (row.availability !== 'replacement' || row.replacementDescription.trim())));
     if (!valid) { setError('Проверьте количество, цену и описание каждой замены'); submitting.current = false; return; }
     if (!(await confirm({ title: 'Отправить ответ закупщику?', message: `Итог предложения: ${formatPriceKZT(total)}. После отправки изменение ответа возможно через пересогласование.`, confirmLabel: 'Отправить ответ' }))) { submitting.current = false; return; }
     setBusy(true); setError('');
@@ -66,7 +68,7 @@ export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit
               <span className={cn('flex min-h-11 items-center justify-center rounded-md px-1 text-caption font-medium transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-brand-yellow peer-disabled:cursor-not-allowed peer-disabled:opacity-50', row.availability === value ? value === 'available' ? 'bg-brand-white text-brand-black shadow-sm' : value === 'unavailable' ? 'bg-danger-light text-danger-dark shadow-sm' : 'bg-brand-yellow/20 text-brand-black shadow-sm' : 'text-text-muted hover:bg-brand-white')}>{label}</span>
             </label>)}</div></div>
             {!absent ? <>
-              <div><label htmlFor={`quantity-${item.orderItemId}`} className="mb-1.5 block text-caption font-medium lg:sr-only">Количество</label><Input aria-label={`Количество: ${item.name}`} id={`quantity-${item.orderItemId}`} type="number" inputMode="numeric" required min={1} max={item.quantity} step={1} disabled={busy} className={cn('tabular-nums', row.quantity !== item.quantity && 'border-warning/50')} value={Number.isFinite(row.quantity) ? row.quantity : ''} onChange={(event) => change(index, { quantity: event.target.value === '' ? NaN : Number(event.target.value) })} /></div>
+              <div><label htmlFor={`quantity-${item.orderItemId}`} className="mb-1.5 block text-caption font-medium lg:sr-only">Количество</label><Input aria-label={`Количество: ${item.name}`} id={`quantity-${item.orderItemId}`} type="number" inputMode="numeric" required min={1} max={MAX_ORDER_ITEM_QUANTITY} step={1} disabled={busy} className={cn('tabular-nums', row.quantity !== item.quantity && 'border-warning/50')} value={Number.isFinite(row.quantity) ? row.quantity : ''} onChange={(event) => change(index, { quantity: event.target.value === '' ? NaN : Number(event.target.value) })} /></div>
               <div><label htmlFor={`price-${item.orderItemId}`} className="mb-1.5 block text-caption font-medium lg:sr-only">Цена, ₸</label><Input aria-label={`Цена: ${item.name}`} id={`price-${item.orderItemId}`} type="number" inputMode="decimal" required min={0} step="0.01" disabled={busy} className={cn('tabular-nums', Number(row.unitPrice) !== Number(item.unitPrice) && 'border-warning/50')} value={row.unitPrice} onChange={(event) => change(index, { unitPrice: event.target.value })} /></div>
             </> : <div className="col-span-2 flex min-h-11 items-center text-caption text-text-muted">Позиция не войдёт в поставку</div>}
             <div className="col-span-2 flex items-center justify-between lg:col-span-1 lg:min-h-11 lg:justify-end"><span className="text-caption text-text-muted lg:hidden">Сумма по позиции</span><span className={cn('text-body font-semibold tabular-nums', absent && 'text-text-muted')}>{Number.isFinite(lineTotal) ? formatPriceKZT(lineTotal) : '—'}</span></div>

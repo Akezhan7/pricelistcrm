@@ -1,9 +1,43 @@
 const { createHash, timingSafeEqual } = require('node:crypto');
 const express = require('express');
 const { Op } = require('sequelize');
-const { SupplierResponseNotification } = require('../models');
+const { Product, ProductDumping, ProductMarketplaceListing, SupplierResponseNotification } = require('../models');
 
 const digest = (value) => createHash('sha256').update(value).digest();
+
+async function findKaspiProductFlags(sku) {
+  const canonical = String.raw`^[[:space:]]*https?://(www\.)?kaspi\.kz/shop/p/([^/?#]+-)?${sku}/?([?#].*)?[[:space:]]*$`;
+  const listings = await ProductMarketplaceListing.findAll({
+    where: {
+      marketplace: 'kaspi',
+      [Op.or]: [{ url: { [Op.iRegexp]: canonical } }, { productCode: sku }],
+    },
+    attributes: ['productId', 'url', 'productCode'],
+    include: [{ model: Product, as: 'product', attributes: [], where: { isActive: true }, required: true }],
+    raw: true,
+  });
+  const matches = listings.filter(({ url, productCode }) => {
+    if (!url) return false;
+    try {
+      const link = new URL(url);
+      if (!['http:', 'https:'].includes(link.protocol) || link.username || link.password || link.port) return false;
+      if (['kaspi.kz', 'www.kaspi.kz'].includes(link.hostname)) {
+        return link.pathname.match(/^\/shop\/p\/(?:[^/]+-)?([0-9]+)\/?$/)?.[1] === sku;
+      }
+      return link.hostname === 'l.kaspi.kz' && link.pathname !== '/' && productCode === sku;
+    } catch {
+      return false;
+    }
+  });
+
+  if (matches.length === 0) return { status: 'not_linked' };
+  if (matches.length > 1) return { status: 'ambiguous' };
+
+  const dumping = await ProductDumping.findOne({
+    where: { productId: matches[0].productId }, attributes: ['connectedAt'], raw: true,
+  });
+  return { status: 'matched', dumpingConnected: Boolean(dumping?.connectedAt) };
+}
 
 async function startNotificationApi({ token, port, clientUrl = process.env.CLIENT_URL }) {
   const frontend = new URL(clientUrl);
@@ -22,6 +56,16 @@ async function startNotificationApi({ token, port, clientUrl = process.env.CLIEN
     next();
   });
   app.use(express.json({ limit: '1kb' }));
+
+  app.get('/kaspi-products/:sku/flags', async (req, res, next) => {
+    const { sku } = req.params;
+    if (!/^[0-9]{1,20}$/.test(sku)) return res.sendStatus(400);
+    try {
+      res.json(await findKaspiProductFlags(sku));
+    } catch (error) {
+      next(error);
+    }
+  });
 
   app.get('/supplier-responses', async (_req, res, next) => {
     try {

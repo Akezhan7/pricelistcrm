@@ -15,6 +15,7 @@ import {
 import { Layout } from '../components/Layout';
 import { SupplierProductsPanel } from '../components/SupplierProductsPanel';
 import { SupplierPortalAccountPanel } from '../components/SupplierPortalAccountPanel';
+import { SupplierApprovalStats } from '../components/SupplierApprovalStats';
 import { SupplierFinanceModal } from '../components/SupplierFinanceModal';
 import { ReconciliationModal } from '../components/ReconciliationModal';
 import { useAuth } from '../context/AuthContext';
@@ -344,6 +345,7 @@ export const SupplierDetailsPage: React.FC = () => {
           {/* Sidebar — supplier info */}
           <aside className="w-full lg:w-[270px] shrink-0 order-1 lg:order-2 lg:sticky lg:top-4 lg:self-start">
             {sidebarContent}
+            {canEdit && <SupplierApprovalStats supplierId={supplier.id} />}
             {user?.role === 'admin' && <SupplierPortalAccountPanel supplierId={supplier.id} />}
           </aside>
         </div>

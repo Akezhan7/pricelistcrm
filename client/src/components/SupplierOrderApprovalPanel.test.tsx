@@ -9,7 +9,7 @@ import productsApi from '../services/productsApi';
 import supplierSearchApi from '../services/supplierSearchApi';
 
 jest.mock('../services/ordersApi', () => ({
-  __esModule: true, default: { getSupplierRequests: jest.fn(), decideSupplierRequest: jest.fn() },
+  __esModule: true, default: { getSupplierRequests: jest.fn(), decideSupplierRequest: jest.fn(), getManualSupplierDraft: jest.fn(), confirmSupplierManually: jest.fn() },
 }));
 jest.mock('../hooks/useProductCatalogSearch', () => ({ useProductCatalogSearch: jest.fn(() => ({ products: [], loading: false, error: null, hasMore: false })) }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { role: 'purchase_manager' } }) }));
@@ -19,6 +19,29 @@ jest.mock('../services/supplierSearchApi', () => ({ __esModule: true, default: {
 beforeEach(() => {
   (useProductCatalogSearch as jest.Mock).mockReturnValue({ products: [], loading: false, error: null, hasMore: false });
   (productsApi.getProductVariations as jest.Mock).mockResolvedValue([]);
+});
+
+test('a manager can record an agreement before publishing to the portal', async () => {
+  (ordersApi.getSupplierRequests as jest.Mock).mockResolvedValue({ requests: [], lifecycleItemIds: [], linkedProcurementItemIds: [] });
+  (ordersApi.getManualSupplierDraft as jest.Mock).mockResolvedValue({
+    basis: 'draft-check',
+    snapshot: { items: [{ orderItemId: 11, productId: 3, quantity: 5, unitPrice: '10.00', name: 'Товар' }] },
+  });
+  (ordersApi.confirmSupplierManually as jest.Mock).mockResolvedValue(undefined);
+  const onChanged = jest.fn();
+  render(<ConfirmDialogProvider><SupplierOrderApprovalPanel
+    order={{ id: 1, supplierId: 2, status: 'Создана', type: 'purchase', paidAmount: 0 } as Order}
+    onChanged={onChanged} onStateChange={jest.fn()}
+  /></ConfirmDialogProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Обработать вручную' }));
+  fireEvent.change(await screen.findByLabelText('Количество · Товар'), { target: { value: '7' } });
+  fireEvent.change(screen.getByLabelText('Как согласовали'), { target: { value: 'По телефону' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить вручную' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить' }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  expect(ordersApi.confirmSupplierManually).toHaveBeenCalledWith(1, expect.objectContaining({
+    basis: 'draft-check', reason: 'По телефону', items: [expect.objectContaining({ orderItemId: 11, quantity: 7 })],
+  }));
 });
 
 test('an unresolved replacement cannot be accepted and is shown beside the original request', async () => {
@@ -31,6 +54,24 @@ test('an unresolved replacement cannot be accepted and is shown beside the origi
   expect(screen.getByRole('button', { name: 'Принять ответ' })).toBeDisabled();
   expect(screen.getByText('5 → 4')).toHaveClass('text-danger-dark');
   expect(screen.getByText('Аналог')).toHaveClass('text-warning-dark');
+});
+
+test('compares a late response with the manually agreed price and quantity', async () => {
+  (ordersApi.getSupplierRequests as jest.Mock).mockResolvedValue({ requests: [{
+    id: 1, revision: 1, status: 'manual_review',
+    requestSnapshot: { items: [{ orderItemId: 11, productId: 1, quantity: 5, unitPrice: '10.00', name: 'Хомут' }] },
+    acceptedSnapshot: { totalAmount: '28.00', items: [{ id: 11, name: 'Хомут', quantity: 2, priceAtPurchase: '14.00' }],
+      manualResponse: [{ orderItemId: 11, availability: 'available', quantity: 2, unitPrice: '14.00' }] },
+    responseSnapshot: [{ orderItemId: 11, availability: 'available', quantity: 5, unitPrice: '10.00' }],
+  }], lifecycleItemIds: [], linkedProcurementItemIds: [] });
+  render(<ConfirmDialogProvider><SupplierOrderApprovalPanel
+    order={{ id: 1, supplierId: 2, status: 'В сборе', type: 'purchase', paidAmount: 0 } as Order}
+    onChanged={jest.fn()} onStateChange={jest.fn()}
+  /></ConfirmDialogProvider>);
+  const item = within(await screen.findByRole('article', { name: 'Хомут' }));
+  expect(item.getByText('2 → 5')).toHaveClass('text-success-dark');
+  expect(item.getByText(/14,00.*→.*10,00/)).toHaveClass('text-success-dark');
+  expect(screen.getByText(/Согласованная сумма.*28,00/)).toBeInTheDocument();
 });
 
 test('starts an urgent search only by explicit action on an accepted unavailable item', async () => {
@@ -53,6 +94,26 @@ test('starts an urgent search only by explicit action on an accepted unavailable
   fireEvent.click(search);
   await waitFor(() => expect(search).toBeEnabled());
   expect(supplierSearchApi.createFromResponse).toHaveBeenCalledWith(3, 7, 11);
+});
+
+test('offers explicit cancellation when every item is unavailable', async () => {
+  (ordersApi.getSupplierRequests as jest.Mock).mockResolvedValue({
+    requests: [{ id: 9, revision: 1, status: 'awaiting_buyer',
+      requestSnapshot: { items: [{ orderItemId: 11, productId: 3, quantity: 5, unitPrice: '10.00', name: 'Товар' }] },
+      responseSnapshot: [{ orderItemId: 11, availability: 'unavailable', quantity: 0, unitPrice: '0.00' }],
+    }], lifecycleItemIds: [], linkedProcurementItemIds: [11],
+  });
+  (ordersApi.decideSupplierRequest as jest.Mock).mockResolvedValue({});
+  render(<ConfirmDialogProvider><SupplierOrderApprovalPanel
+    order={{ id: 1, supplierId: 2, status: 'Отправлена поставщику', type: 'purchase', paidAmount: 0 } as Order}
+    onChanged={jest.fn()} onStateChange={jest.fn()}
+  /></ConfirmDialogProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Отменить: нет в наличии' }));
+  expect(screen.queryByRole('button', { name: 'Принять ответ' })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить' }));
+  await waitFor(() => expect(ordersApi.decideSupplierRequest).toHaveBeenCalledWith(
+    1, 9, expect.objectContaining({ action: 'cancel_unavailable' }),
+  ));
 });
 
 test('shows price changes and remembers changed base product prices unless the buyer opts out', async () => {

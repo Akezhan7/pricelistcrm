@@ -39,12 +39,14 @@ function formatOrderMessage(order, options = {}) {
     includeFooter = true,
     useInternalNames = true,
     includeImages = false,
+    senderName,
   } = options;
 
   let message = '';
 
   // Заголовок
   if (includeHeader) {
+    if (senderName) message += `Добрый день! Это ${senderName}.\n`;
     message += `*Заявка №${order.orderNumber}*\n\n`;
   }
 

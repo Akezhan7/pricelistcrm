@@ -1,5 +1,5 @@
 import api from '../utils/api';
-import type { SupplierApprovalHistory, SupplierDecision, SupplierRequest } from '../types/supplierPortal';
+import type { ManualSupplierDraft, ManualSupplierInput, PendingSupplierResponse, SupplierApprovalHistory, SupplierDecision, SupplierRequest } from '../types/supplierPortal';
 import type {
   Order,
   OrdersResponse,
@@ -16,6 +16,21 @@ import type {
 class OrdersApi {
   private baseUrl = '/orders';
 
+  async getPendingSupplierResponses(signal?: AbortSignal): Promise<PendingSupplierResponse[]> {
+    const { data } = await api.get<ApiResponse<PendingSupplierResponse[]>>(`${this.baseUrl}/supplier-responses/pending`, { signal });
+    if (!data.success || !data.data) throw new Error(data.message || 'Не удалось загрузить ответы поставщиков');
+    return data.data;
+  }
+
+  async getManualSupplierDraft(id: number): Promise<ManualSupplierDraft> {
+    const { data } = await api.get<ApiResponse<ManualSupplierDraft>>(`${this.baseUrl}/${id}/supplier-manual`);
+    if (!data.data) throw new Error(data.message || 'Не удалось открыть ручное согласование');
+    return data.data;
+  }
+
+  async confirmSupplierManually(id: number, input: ManualSupplierInput): Promise<void> {
+    await api.post(`${this.baseUrl}/${id}/supplier-manual`, input);
+  }
   async getSupplierRequests(id: number): Promise<SupplierApprovalHistory> {
     const response = await api.get<ApiResponse<SupplierApprovalHistory>>(`${this.baseUrl}/${id}/supplier-requests`);
     if (!response.data.success || !response.data.data) throw new Error(response.data.message || 'Не удалось загрузить согласование');

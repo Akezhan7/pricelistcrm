@@ -13,6 +13,7 @@ interface ToastInput {
   message: string;
   variant?: ToastVariant;
   duration?: number;
+  action?: ToastItem['action'];
 }
 
 interface ToastContextValue {
@@ -59,9 +60,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const show = useCallback(
-    ({ message, variant = 'info', duration }: ToastInput) => {
+    ({ message, variant = 'info', duration, action }: ToastInput) => {
       const id = createId();
-      setToasts((prev) => [...prev, { id, message, variant, duration }]);
+      setToasts((prev) => [...prev, { id, message, variant, duration, action }]);
       return id;
     },
     []

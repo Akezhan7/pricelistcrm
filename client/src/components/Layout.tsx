@@ -5,6 +5,7 @@ import { Sidebar } from './Sidebar';
 import { MobileTabBar } from './MobileTabBar';
 import { OrderDraftBanner } from './OrderDraftBanner';
 import { useUI } from '../context/UIContext';
+import { SupplierResponseInboxButton } from '../context/SupplierResponseInbox';
 import { cn } from '../utils/cn';
 
 interface LayoutProps {
@@ -80,7 +81,7 @@ export const Layout: React.FC<LayoutProps> = ({
               {pageTitle}
             </h1>
           </div>
-          <div className="h-9 w-9 flex-shrink-0" aria-hidden="true" />
+          <div className="flex-shrink-0 empty:h-9 empty:w-9"><SupplierResponseInboxButton compact /></div>
         </header>
 
         {!isMobile && <OrderDraftBanner />}

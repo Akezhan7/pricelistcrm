@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
+import { useSupplierResponseInbox } from '../context/SupplierResponseInbox';
 import ordersApi from '../services/ordersApi';
 import PaymentModal from '../components/PaymentModal';
 import { useOrderDraft } from '../context/OrderDraftContext';
@@ -128,6 +129,9 @@ const Orders: React.FC = () => {
   const canManagePayments = user?.role === 'admin' || user?.role === 'accountant' || user?.role === 'purchase_manager';
 
   const [orders, setOrders] = useState<Order[]>([]);
+  const supplierInbox = useSupplierResponseInbox();
+  const pendingOrderIds = supplierInbox?.pending ? new Set(supplierInbox.pending.map(({ orderId }) => orderId)) : null;
+  const hasPendingResponse = (order: Order) => supplierInbox && (pendingOrderIds?.has(order.id) ?? order.hasPendingSupplierResponse);
   const [stats, setStats] = useState<OrderStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -646,6 +650,7 @@ const Orders: React.FC = () => {
                         <Badge statusClass={getPaymentStatusColor(order.paymentStatus)}>
                           {order.paymentStatus}
                         </Badge>
+                        {hasPendingResponse(order) && <Badge variant="info">Ответ поставщика</Badge>}
                       </div>
 
                       {canManagePayments && order.supplierId && order.status !== 'Отменена' && order.paymentStatus !== 'Оплачено' && (
@@ -725,12 +730,15 @@ const Orders: React.FC = () => {
                           )}
                         </TableCell>
                         <TableCell>
-                          <Badge statusClass={getOrderStatusColor(order.status, 'compact')}>
-                            <span className="inline-flex items-center gap-1">
-                              {getStatusIcon(order.status)}
-                              {order.status}
-                            </span>
-                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge statusClass={getOrderStatusColor(order.status, 'compact')}>
+                              <span className="inline-flex items-center gap-1">
+                                {getStatusIcon(order.status)}
+                                {order.status}
+                              </span>
+                            </Badge>
+                            {hasPendingResponse(order) && <Badge variant="info">Ответ поставщика</Badge>}
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Badge statusClass={getPaymentStatusColor(order.paymentStatus)}>

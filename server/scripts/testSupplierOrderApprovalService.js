@@ -20,8 +20,10 @@ const normalized = normalizeSupplierResponse(snapshot, response);
 assert.equal(normalized[0].unitPrice, '2.30');
 const full = normalizeSupplierResponse(snapshot, snapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'available', quantity: item.quantity, unitPrice: '4.00' })));
 assert.equal(buildAcceptedItems({ snapshot, response: full }).status, 'Подтверждена');
+const increased = normalizeSupplierResponse(snapshot, [{ ...full[0], quantity: 11 }, full[1]]);
+assert.equal(buildAcceptedItems({ snapshot, response: increased }).items[0].quantity, 11);
 for (const bad of [response.slice(0, 1), [response[0], response[0]], [{ ...response[0], orderItemId: 99 }, response[1]],
-  [{ ...response[0], quantity: 11 }, response[1]], [{ ...response[0], quantity: 1.5 }, response[1]],
+  [{ ...response[0], quantity: 2147483648 }, response[1]], [{ ...response[0], quantity: 1.5 }, response[1]],
   [{ ...response[0], unitPrice: '' }, response[1]], [{ ...response[0], unitPrice: '-1' }, response[1]],
   [{ ...response[0], unitPrice: '1.001' }, response[1]], [response[0], { ...response[1], replacementDescription: '' }]]) {
   assert.throws(() => normalizeSupplierResponse(snapshot, bad), { statusCode: 400 });

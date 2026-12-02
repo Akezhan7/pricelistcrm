@@ -1,4 +1,5 @@
 const { lockAndCheckOrder, publishSupplierRequest } = require('../services/supplierOrderApprovalService');
+const { PENDING_SUPPLIER_RESPONSE_STATUSES } = require('../services/supplierResponseNotifications');
 const { getSupplierAccessUrl, portalError } = require('../services/supplierPortalService');
 const { releaseOrderItemLinks } = require('../services/orderItemLinkService');
 const { Op } = require('sequelize');
@@ -184,6 +185,13 @@ exports.getOrders = async (req, res) => {
     });
 
     const statsResult = stats[0] || {};
+    const canSeeSupplierResponses = ['admin', 'purchase_manager'].includes(req.user.role);
+    const pendingResponses = canSeeSupplierResponses && orders.length ? await SupplierOrderRequest.findAll({
+      where: { orderId: orders.map(({ id }) => id), status: PENDING_SUPPLIER_RESPONSE_STATUSES },
+      attributes: ['orderId'],
+      raw: true,
+    }) : [];
+    const awaitingBuyer = new Set(pendingResponses.map(({ orderId }) => orderId));
     const totalAmount = parseFloat(statsResult.totalAmount || 0);
     const totalPaid = parseFloat(statsResult.totalPaid || 0);
     const debtAmount = parseFloat(statsResult.debtAmount || 0);
@@ -191,7 +199,10 @@ exports.getOrders = async (req, res) => {
     res.json({
       success: true,
       data: {
-        orders,
+        orders: orders.map((order) => ({
+          ...order.get({ plain: true }),
+          ...(canSeeSupplierResponses && { hasPendingSupplierResponse: awaitingBuyer.has(order.id) }),
+        })),
         pagination: {
           total: count,
           page: parseInt(page),
@@ -1686,12 +1697,14 @@ exports.getWhatsAppMessage = async (req, res) => {
       useInternalNames: useInternalNames === 'true',
       includeHeader: true,
       includeFooter: true,
+      senderName: order.type === 'purchase' && ['admin', 'purchase_manager'].includes(req.user.role) ? req.user.name : undefined,
     });
 
     let portalAccessUrl = null;
     if (order.type === 'purchase' && ['admin', 'purchase_manager'].includes(req.user.role)) {
       const published = await SupplierOrderRequest.findOne({ where: { orderId: order.id, supplierId: order.supplierId }, order: [['revision', 'DESC']] });
-      const account = published && await SupplierPortalAccount.findOne({ where: { supplierId: order.supplierId, isActive: true } });
+      const account = published && !published.requestSnapshot.internalOnly
+        && await SupplierPortalAccount.findOne({ where: { supplierId: order.supplierId, isActive: true } });
       if (account) {
         portalAccessUrl = getSupplierAccessUrl(account, order.id);
         message = appendSupplierPortalLink(message, portalAccessUrl);
@@ -1788,7 +1801,13 @@ exports.sendToWhatsApp = async (req, res) => {
         const account = await SupplierPortalAccount.findOne({ where: { supplierId: order.supplierId, isActive: true }, transaction });
         if (!account) throw portalError(409, 'Доступ поставщика к кабинету отключён');
         const accessUrl = getSupplierAccessUrl(account, order.id);
-        const text = customMessage || formatOrderMessage(order, { useInternalNames, includeHeader: true, includeFooter: true });
+        const text = customMessage || formatOrderMessage(order, {
+          useInternalNames, includeHeader: true, includeFooter: true, senderName: req.user.name,
+        });
+        await OrderStatusHistory.create({
+          orderId: order.id, oldStatus: order.status, newStatus: order.status, changedBy: req.user.id,
+          comment: 'Подготовлено к отправке в WhatsApp',
+        }, { transaction });
         return { accessUrl, message: appendSupplierPortalLink(text, accessUrl) };
       });
       portalAccessUrl = prepared.accessUrl;

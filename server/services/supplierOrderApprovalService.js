@@ -4,6 +4,8 @@ const { portalError, ensurePortalAccount } = require('./supplierPortalService');
 
 const ACTIVE_STATUSES = ['awaiting_supplier', 'awaiting_buyer'];
 const PUBLISH_STATUSES = ['Создана', 'Отправлена поставщику', 'Частично подтверждена', 'Подтверждена'];
+const MANUAL_STATUSES = ['manual', 'manual_internal', 'manual_review'];
+const MAX_ORDER_ITEM_QUANTITY = 2147483647;
 
 function money(value) {
   if (!['number', 'string'].includes(typeof value) || !/^\d+(?:\.\d{1,2})?$/.test(String(value)) || !Number.isFinite(Number(value)) || Number(value) > 99999999.99) {
@@ -42,8 +44,9 @@ function normalizeSupplierResponse(snapshot, items) {
     const item = byId.get(original.orderItemId);
     if (!item || !['available', 'unavailable', 'replacement'].includes(item.availability)) throw portalError(400, 'Некорректная позиция или наличие');
     const unavailable = item.availability === 'unavailable';
-    if (!Number.isInteger(item.quantity) || item.quantity < (unavailable ? 0 : 1) || item.quantity > original.quantity || (unavailable && item.quantity !== 0)) {
-      throw portalError(400, 'Количество должно быть целым, не больше запрошенного; для отсутствующего товара — 0');
+    if (!Number.isInteger(item.quantity) || item.quantity < (unavailable ? 0 : 1) ||
+        item.quantity > MAX_ORDER_ITEM_QUANTITY || (unavailable && item.quantity !== 0)) {
+      throw portalError(400, 'Укажите допустимое целое количество. Для отсутствующего товара укажите 0');
     }
     const comment = typeof item.comment === 'string' ? item.comment.trim() : '';
     const replacementDescription = typeof item.replacementDescription === 'string' ? item.replacementDescription.trim() : '';
@@ -86,8 +89,9 @@ function buildAcceptedItems({ snapshot, response, replacements = {}, lifecycleIt
 
 function assertSupplierApprovalAllowsAction({ order, request, action, hasReceipt = false }) {
   if (!request || ['withdrawn', 'superseded'].includes(request.status)) return;
-  if (request.status === 'accepted' && hasReceipt) return;
-  if (ACTIVE_STATUSES.includes(request.status) || request.status === 'rejected' || (request.status === 'accepted' && action === 'edit')) {
+  const confirmed = request.status === 'accepted' || MANUAL_STATUSES.includes(request.status);
+  if (confirmed && hasReceipt) return;
+  if (ACTIVE_STATUSES.includes(request.status) || request.status === 'rejected' || (confirmed && action === 'edit')) {
     throw Object.assign(portalError(409, 'Сначала примите ответ поставщика или отзовите согласование с указанием причины'), { code: 'SUPPLIER_APPROVAL_REQUIRED' });
   }
 }
@@ -101,7 +105,7 @@ async function latestRequest(orderId, transaction) {
 async function assertOrderSupplierApproval({ order, transaction, action = 'advance' }) {
   const request = await latestRequest(order.id, transaction);
   const { WarehouseReceipt } = require('../models');
-  const hasReceipt = request?.status === 'accepted' && action === 'edit'
+  const hasReceipt = (request?.status === 'accepted' || MANUAL_STATUSES.includes(request?.status)) && action === 'edit'
     ? (await WarehouseReceipt.count({ where: { orderId: order.id }, transaction })) > 0 : false;
   assertSupplierApprovalAllowsAction({ order, request, action, hasReceipt });
 }
@@ -176,7 +180,7 @@ async function publishSupplierRequest({ orderId, actorId, publicComment = '', tr
     const contentHash = hashSnapshot(snapshot);
     const previous = await latestRequest(order.id, transaction);
     if (previous?.status === 'awaiting_supplier' && previous.contentHash === contentHash) return previous;
-    if (previous && ['awaiting_buyer', 'accepted'].includes(previous.status)) throw portalError(409, 'Сначала примите, верните или отзовите предыдущий ответ');
+    if (previous && ['awaiting_buyer', 'accepted', ...MANUAL_STATUSES].includes(previous.status)) throw portalError(409, 'Сначала примите, верните или отзовите предыдущий ответ');
     if (previous && ACTIVE_STATUSES.includes(previous.status)) await previous.update({ status: 'superseded',
       ...(await recordDecision(previous, 'superseded', actorId, 'Опубликована новая редакция', transaction)) }, { transaction });
     const request = await SupplierOrderRequest.create({ orderId: order.id, supplierId: order.supplierId,
@@ -195,14 +199,25 @@ async function submitSupplierResponse({ orderId, requestId, supplierAccountId, s
     const supplier = account && await Supplier.findByPk(account.supplierId, { transaction });
     if (!account?.isActive || !supplier?.isActive || Number(account.supplierId) !== Number(supplierId)) throw portalError(401, 'Доступ отключён');
     const request = await SupplierOrderRequest.findOne({ where: { id: requestId, orderId, supplierId }, transaction, lock: true });
-    if (!request) throw portalError(404, 'Запрос не найден');
+    if (!request || request.requestSnapshot.internalOnly) throw portalError(404, 'Запрос не найден');
     const response = normalizeSupplierResponse(request.requestSnapshot, items);
     if (request.responseSnapshot) {
       if (isDeepStrictEqual(request.responseSnapshot, response)) return request;
       throw portalError(409, 'Ответ уже отправлен. Обновите заявку');
     }
-    await assertBeforeCollection(order, transaction);
     const latest = await latestRequest(orderId, transaction);
+    if (latest?.id === request.id && request.status === 'manual' && order.isActive && Number(order.supplierId) === Number(supplierId)) {
+      const compare = (items) => items.map(({ orderItemId, availability, quantity, unitPrice, replacementDescription }) =>
+        ({ orderItemId, availability, quantity, unitPrice, replacementDescription }));
+      const differs = !isDeepStrictEqual(compare(request.acceptedSnapshot.manualResponse), compare(response));
+      await request.update({
+        responseSnapshot: response, respondedBy: supplierAccountId, respondedAt: new Date(),
+        status: differs ? 'manual_review' : 'manual',
+      }, { transaction });
+      if (differs) await queueSupplierResponseNotification({ request, supplier, response, transaction });
+      return request;
+    }
+    await assertBeforeCollection(order, transaction);
     if (latest?.id !== request.id || request.status !== 'awaiting_supplier' || Number(order.supplierId) !== Number(supplierId)) throw portalError(409, 'Эта редакция больше не актуальна');
     const current = buildRequestSnapshot(order, await loadItems(order.id, transaction), request.requestSnapshot.publicComment);
     if (hashSnapshot(current) !== request.contentHash) throw portalError(409, 'Заявка изменена. Запросите новую редакцию');
@@ -213,24 +228,77 @@ async function submitSupplierResponse({ orderId, requestId, supplierAccountId, s
   });
 }
 
-async function decideSupplierResponse({ orderId, requestId, actorId, action, reason, replacements = {}, rememberSupplierPrices = [] }) {
-  if (!['accept', 'reject', 'withdraw'].includes(action)) throw portalError(400, 'Некорректное решение');
-  if (action !== 'accept' && (typeof reason !== 'string' || !reason.trim() || reason.length > 2000)) throw portalError(400, 'Укажите причину, максимум 2000 символов');
-  if (!replacements || typeof replacements !== 'object' || Array.isArray(replacements) || !Array.isArray(rememberSupplierPrices)) throw portalError(400, 'Некорректные параметры принятия');
-  const { SupplierOrderRequest, OrderItem, Product, ProductVariation, ProductLifecyclePurchase,
+async function applyConfirmedSupplierItems({
+  order, request, existing, response, replacements, rememberSupplierPrices, actorId, auditComment, channelComment, transaction,
+}) {
+  const { OrderItem, Product, ProductVariation, ProductLifecyclePurchase,
     OrderCorrection, OrderConfirmation, ProcurementListItem } = require('../models');
   const { buildOrderItemSyncPlan } = require('./orderItemSyncService');
   const { snapshotOrder } = require('./orderCorrectionService');
   const { releaseOrderItemLinks } = require('./orderItemLinkService');
   const { rememberOrderItemPrices } = require('./supplierPriceService');
+  const lifecycle = await ProductLifecyclePurchase.findAll({ where: { orderId: order.id }, transaction, lock: true });
+  const accepted = buildAcceptedItems({ snapshot: request.requestSnapshot, response,
+    replacements, lifecycleItemIds: lifecycle.map((item) => Number(item.orderItemId)) });
+  for (const item of accepted.items) {
+    const product = await Product.findByPk(item.productId, { transaction });
+    if (!product?.isActive) throw portalError(400, 'Выбранный товар не найден или отключён');
+    const variation = item.productVariationId ? await ProductVariation.findOne({ where: { id: item.productVariationId, productId: item.productId, isActive: true }, transaction }) : null;
+    if (item.productVariationId && !variation) throw portalError(400, 'Вариация не относится к выбранному товару');
+    Object.assign(item, { name: product.name, article: product.article, variationName: variation?.name || '', variationValue: variation?.value || '', variationSku: variation?.sku || '' });
+    item.notes = existing.find((row) => row.id === item.id)?.notes || null;
+  }
+  const beforeData = snapshotOrder(order, existing);
+  const plan = buildOrderItemSyncPlan({ orderId: order.id, existingItems: existing, lifecyclePurchases: lifecycle,
+    incomingItems: accepted.items, allowLifecycleRelease: true });
+  for (const update of plan.updates) {
+    await OrderItem.update(update.data, { where: { id: update.id, orderId: order.id }, transaction, individualHooks: true });
+    const original = existing.find((row) => row.id === update.id);
+    if (Number(original.productId) !== update.data.productId) {
+      await ProcurementListItem.update({ productId: update.data.productId }, { where: { orderItemId: update.id }, transaction });
+    }
+  }
+  if (plan.deleteIds.length) {
+    await releaseOrderItemLinks({ order, orderItemIds: plan.deleteIds, actorId, transaction });
+    const { Op } = require('sequelize');
+    await OrderItem.destroy({ where: { id: { [Op.in]: plan.deleteIds }, orderId: order.id }, transaction });
+  }
+  for (const update of plan.lifecyclePurchaseUpdates) await ProductLifecyclePurchase.update(update.data, { where: { id: update.id }, transaction });
+  const finalItems = await OrderItem.findAll({ where: { orderId: order.id }, order: [['id', 'ASC']], transaction });
+  await order.update({ totalAmount: accepted.totalAmount }, { transaction });
+  await setOrderStatus(order, accepted.status, actorId, auditComment, transaction);
+  await OrderConfirmation.destroy({ where: { orderId: order.id }, transaction });
+  await OrderConfirmation.bulkCreate(accepted.items.map((item) => ({ orderId: order.id, productId: item.productId,
+    requestedQuantity: request.requestSnapshot.items.find((row) => row.orderItemId === item.id).quantity,
+    confirmedQuantity: item.quantity, isAvailable: true, supplierComment: channelComment })), { transaction });
+  await OrderCorrection.create({ orderId: order.id, correctionType: 'pre_receipt_edit', reason: auditComment,
+    beforeData, afterData: snapshotOrder(order, finalItems), changedBy: actorId, createdAt: new Date() }, { transaction });
+  await rememberOrderItemPrices({ items: accepted.items.map((item) => ({ ...item, rememberSupplierPrice: rememberSupplierPrices.includes(item.id) })),
+    supplierId: order.supplierId, actorId, metadata: { orderId: order.id, orderNumber: order.orderNumber }, transaction });
+  return accepted;
+}
+
+async function decideSupplierResponse({ orderId, requestId, actorId, action, reason, replacements = {}, rememberSupplierPrices = [] }) {
+  if (!['accept', 'reject', 'withdraw', 'cancel_unavailable', 'ack_manual'].includes(action)) throw portalError(400, 'Некорректное решение');
+  if (['reject', 'withdraw', 'ack_manual'].includes(action) && (typeof reason !== 'string' || !reason.trim() || reason.length > 2000)) throw portalError(400, 'Укажите причину, максимум 2000 символов');
+  if (!replacements || typeof replacements !== 'object' || Array.isArray(replacements) || !Array.isArray(rememberSupplierPrices)) throw portalError(400, 'Некорректные параметры принятия');
+  const { releaseOrderItemLinks } = require('./orderItemLinkService');
   return lockedOrder(orderId, async (order, transaction) => {
     const request = await latestRequest(order.id, transaction);
     if (!request || request.id !== Number(requestId)) throw portalError(409, 'Запрос больше не актуален');
     if ((action === 'accept' && request.status === 'accepted') || (action === 'reject' && request.status === 'rejected') ||
-        (action === 'withdraw' && request.status === 'withdrawn')) return request;
+        (action === 'withdraw' && request.status === 'withdrawn') ||
+        (action === 'cancel_unavailable' && request.status === 'cancelled' && order.status === 'Отменена')) return request;
+    if (action === 'ack_manual') {
+      const lastDecision = request.decisionHistory?.at(-1);
+      if (request.status === 'manual' && lastDecision?.action === action && lastDecision.reason === reason.trim()) return request;
+      if (request.status !== 'manual_review') throw portalError(409, 'Нет расхождения, требующего решения');
+      await request.update({ status: 'manual', ...(await recordDecision(request, action, actorId, reason.trim(), transaction)) }, { transaction });
+      return request;
+    }
     await assertBeforeCollection(order, transaction);
     if (action === 'withdraw') {
-      if (!['awaiting_supplier', 'awaiting_buyer', 'accepted', 'rejected'].includes(request.status)) throw portalError(409, 'Согласование уже завершено');
+      if (!['awaiting_supplier', 'awaiting_buyer', 'accepted', 'rejected', ...MANUAL_STATUSES].includes(request.status)) throw portalError(409, 'Согласование уже завершено');
       await request.update({ status: 'withdrawn', ...(await recordDecision(request, 'withdraw', actorId, reason.trim(), transaction)) }, { transaction });
       await setOrderStatus(order, 'Создана', actorId, `Согласование отозвано: ${reason.trim()}`, transaction);
       return request;
@@ -243,50 +311,117 @@ async function decideSupplierResponse({ orderId, requestId, actorId, action, rea
     const existing = await loadItems(order.id, transaction);
     const current = buildRequestSnapshot(order, existing, request.requestSnapshot.publicComment);
     if (hashSnapshot(current) !== request.contentHash) throw portalError(409, 'Состав заявки изменён. Нужен новый запрос');
-    const lifecycle = await ProductLifecyclePurchase.findAll({ where: { orderId: order.id }, transaction, lock: true });
-    const accepted = buildAcceptedItems({ snapshot: request.requestSnapshot, response: request.responseSnapshot,
-      replacements, lifecycleItemIds: lifecycle.map((item) => Number(item.orderItemId)) });
-    for (const item of accepted.items) {
-      const product = await Product.findByPk(item.productId, { transaction });
-      if (!product?.isActive) throw portalError(400, 'Выбранный товар не найден или отключён');
-      const variation = item.productVariationId ? await ProductVariation.findOne({ where: { id: item.productVariationId, productId: item.productId, isActive: true }, transaction }) : null;
-      if (item.productVariationId && !variation) throw portalError(400, 'Вариация не относится к выбранному товару');
-      Object.assign(item, { name: product.name, article: product.article, variationName: variation?.name || '', variationValue: variation?.value || '', variationSku: variation?.sku || '' });
-      item.notes = existing.find((row) => row.id === item.id)?.notes || null;
-    }
-    const beforeData = snapshotOrder(order, existing);
-    const plan = buildOrderItemSyncPlan({ orderId: order.id, existingItems: existing, lifecyclePurchases: lifecycle,
-      incomingItems: accepted.items, allowLifecycleRelease: true });
-    for (const update of plan.updates) {
-      await OrderItem.update(update.data, { where: { id: update.id, orderId: order.id }, transaction, individualHooks: true });
-      const original = existing.find((row) => row.id === update.id);
-      if (Number(original.productId) !== update.data.productId) {
-        await ProcurementListItem.update({ productId: update.data.productId }, { where: { orderItemId: update.id }, transaction });
+    if (action === 'cancel_unavailable') {
+      const { responseSnapshot } = request;
+      if (!responseSnapshot?.length || responseSnapshot.length !== existing.length
+          || responseSnapshot.some(({ availability }) => availability !== 'unavailable')) {
+        throw portalError(409, 'Отмена по этой причине доступна, если поставщик отказал по всем позициям');
       }
+      const cancellationReason = 'Нет в наличии у поставщика';
+      await releaseOrderItemLinks({
+        order, orderItemIds: existing.map((item) => item.id), actorId, transaction, clearSelectedSupplier: true,
+      });
+      await order.update({ totalAmount: '0.00' }, { transaction });
+      await setOrderStatus(order, 'Отменена', actorId, cancellationReason, transaction);
+      await request.update({
+        status: 'cancelled',
+        ...(await recordDecision(request, action, actorId, cancellationReason, transaction)),
+      }, { transaction });
+      return request;
     }
-    if (plan.deleteIds.length) {
-      await releaseOrderItemLinks({ order, orderItemIds: plan.deleteIds, actorId, transaction });
-      const { Op } = require('sequelize');
-      await OrderItem.destroy({ where: { id: { [Op.in]: plan.deleteIds }, orderId: order.id }, transaction });
-    }
-    for (const update of plan.lifecyclePurchaseUpdates) await ProductLifecyclePurchase.update(update.data, { where: { id: update.id }, transaction });
-    const finalItems = await OrderItem.findAll({ where: { orderId: order.id }, order: [['id', 'ASC']], transaction });
-    await order.update({ totalAmount: accepted.totalAmount }, { transaction });
-    await setOrderStatus(order, accepted.status, actorId, `Принят ответ поставщика, редакция ${request.revision}`, transaction);
-    await OrderConfirmation.destroy({ where: { orderId: order.id }, transaction });
-    await OrderConfirmation.bulkCreate(accepted.items.map((item) => ({ orderId: order.id, productId: item.productId,
-      requestedQuantity: request.requestSnapshot.items.find((row) => row.orderItemId === item.id).quantity,
-      confirmedQuantity: item.quantity, isAvailable: true, supplierComment: 'Согласовано через кабинет поставщика' })), { transaction });
-    await OrderCorrection.create({ orderId: order.id, correctionType: 'pre_receipt_edit', reason: `Принят ответ поставщика, редакция ${request.revision}`,
-      beforeData, afterData: snapshotOrder(order, finalItems), changedBy: actorId, createdAt: new Date() }, { transaction });
-    await rememberOrderItemPrices({ items: accepted.items.map((item) => ({ ...item, rememberSupplierPrice: rememberSupplierPrices.includes(item.id) })),
-      supplierId: order.supplierId, actorId, metadata: { orderId: order.id, orderNumber: order.orderNumber }, transaction });
+    const accepted = await applyConfirmedSupplierItems({
+      order, request, existing, response: request.responseSnapshot, replacements, rememberSupplierPrices, actorId,
+      auditComment: `Принят ответ поставщика, редакция ${request.revision}`,
+      channelComment: 'Согласовано через кабинет поставщика', transaction,
+    });
     await request.update({ acceptedSnapshot: accepted,
       status: 'accepted', ...(await recordDecision(request, 'accept', actorId, null, transaction)) }, { transaction });
     return request;
   });
 }
 
+async function manualDraft(order, transaction) {
+  const request = await latestRequest(order.id, transaction);
+  const existing = await loadItems(order.id, transaction);
+  const usePublishedRequest = request && ['awaiting_supplier', 'awaiting_buyer', 'rejected'].includes(request.status)
+    && Number(request.supplierId) === Number(order.supplierId);
+  const snapshot = buildRequestSnapshot(order, existing, usePublishedRequest ? request.requestSnapshot.publicComment : '');
+  const contentHash = hashSnapshot(snapshot);
+  const basis = createHash('sha256').update(JSON.stringify([
+    contentHash, request?.id, request?.status, request?.respondedAt,
+  ])).digest('hex');
+  return { request, existing, snapshot, usePublishedRequest, contentHash, basis };
+}
+
+function assertManualDraftAvailable({ request, existing, usePublishedRequest, contentHash }) {
+  if (!existing.length) throw portalError(409, 'В заявке нет товаров');
+  if (request && ['accepted', 'cancelled', ...MANUAL_STATUSES].includes(request.status)) {
+    throw portalError(409, 'Заявка уже согласована или отменена');
+  }
+  if (usePublishedRequest && request.contentHash !== contentHash) {
+    throw portalError(409, 'Состав заявки изменился. Отзовите устаревшее согласование и откройте форму заново');
+  }
+}
+
+async function getManualSupplierDraft({ orderId }) {
+  return lockedOrder(orderId, async (order, transaction) => {
+    await assertBeforeCollection(order, transaction);
+    const draft = await manualDraft(order, transaction);
+    assertManualDraftAvailable(draft);
+    return { snapshot: draft.snapshot, basis: draft.basis };
+  });
+}
+
+async function confirmSupplierManually({ orderId, actorId, basis, reason, items, replacements = {} }) {
+  if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw portalError(400, 'Укажите, как согласовали заказ, до 2000 символов');
+  if (typeof basis !== 'string' || !Array.isArray(items) || !replacements || typeof replacements !== 'object' || Array.isArray(replacements)) {
+    throw portalError(400, 'Проверьте данные ручного согласования');
+  }
+  const { SupplierOrderRequest, Supplier } = require('../models');
+  const { releaseOrderItemLinks } = require('./orderItemLinkService');
+  return lockedOrder(orderId, async (order, transaction) => {
+    const draft = await manualDraft(order, transaction);
+    const { request: previous, existing, snapshot, usePublishedRequest, contentHash } = draft;
+    if (MANUAL_STATUSES.includes(previous?.status) && previous.acceptedSnapshot?.manualInput?.basis === basis) {
+      const input = { basis, reason: reason.trim(), replacements, response: normalizeSupplierResponse(previous.requestSnapshot, items) };
+      if (isDeepStrictEqual({ ...previous.acceptedSnapshot.manualInput, response: previous.acceptedSnapshot.manualResponse }, input)) return previous;
+    }
+    await assertBeforeCollection(order, transaction);
+    assertManualDraftAvailable(draft);
+    if (basis !== draft.basis) throw portalError(409, 'Заявка или ответ изменились. Откройте форму ручного согласования заново');
+    const supplier = await Supplier.findByPk(order.supplierId, { transaction });
+    if (!supplier?.isActive) throw portalError(409, 'Поставщик отключён');
+    const response = normalizeSupplierResponse(snapshot, items);
+    const status = usePublishedRequest ? 'manual' : 'manual_internal';
+    const request = usePublishedRequest ? previous : await SupplierOrderRequest.create({
+      orderId: order.id, supplierId: order.supplierId, revision: (previous?.revision || 0) + 1,
+      status, requestSnapshot: { ...snapshot, internalOnly: true }, contentHash, publishedBy: actorId,
+    }, { transaction });
+    const auditComment = 'Обработано вручную: ' + reason.trim();
+    let accepted;
+    if (response.every(({ availability }) => availability === 'unavailable')) {
+      await releaseOrderItemLinks({
+        order, orderItemIds: existing.map(({ id }) => id), actorId, transaction, clearSelectedSupplier: true,
+      });
+      await order.update({ totalAmount: '0.00' }, { transaction });
+      await setOrderStatus(order, 'Отменена', actorId, auditComment, transaction);
+      accepted = { items: [], totalAmount: '0.00', status: 'Отменена' };
+    } else {
+      accepted = await applyConfirmedSupplierItems({
+        order, request, existing, response, replacements, rememberSupplierPrices: [], actorId,
+        auditComment, channelComment: 'Обработано вручную', transaction,
+      });
+    }
+    await request.update({
+      status, acceptedSnapshot: {
+        ...accepted, manualResponse: response, manualInput: { basis, reason: reason.trim(), replacements },
+      },
+      ...(await recordDecision(request, 'manual', actorId, reason.trim(), transaction)),
+    }, { transaction });
+    return request;
+  });
+}
+
 module.exports = { ACTIVE_STATUSES, normalizeSupplierResponse, buildRequestSnapshot, hashSnapshot, buildAcceptedItems,
   assertSupplierApprovalAllowsAction, assertOrderSupplierApproval, lockAndCheckOrder, latestRequest,
-  publishSupplierRequest, submitSupplierResponse, decideSupplierResponse };
+  publishSupplierRequest, submitSupplierResponse, decideSupplierResponse, getManualSupplierDraft, confirmSupplierManually };

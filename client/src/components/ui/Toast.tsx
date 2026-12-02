@@ -9,6 +9,7 @@ export interface ToastItem {
   message: string;
   variant: ToastVariant;
   duration?: number;
+  action?: { label: string; onClick: () => void };
 }
 
 export interface ToastProps {
@@ -64,7 +65,18 @@ export const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
       )}
     >
       <Icon className={cn('h-4 w-4 flex-shrink-0 mt-0.5', config.iconClass)} aria-hidden />
-      <p className="flex-1 text-body-medium text-brand-black leading-snug">{toast.message}</p>
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-body-medium text-brand-black leading-snug">{toast.message}</p>
+        {toast.action && (
+          <button
+            type="button"
+            className="mt-1 min-h-9 rounded px-1 text-sm font-medium underline underline-offset-4 hover:bg-surface-inset"
+            onClick={() => { toast.action?.onClick(); onDismiss(toast.id); }}
+          >
+            {toast.action.label}
+          </button>
+        )}
+      </div>
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}

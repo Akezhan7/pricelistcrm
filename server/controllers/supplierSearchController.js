@@ -132,9 +132,12 @@ async function createTask(req, res) {
     let sourceQuantity = null;
     let sourceProductVariationId = null;
     if (sourceRequestId) {
-      const request = await SupplierOrderRequest.findOne({ where: { id: sourceRequestId, status: 'accepted' }, transaction });
+      const request = await SupplierOrderRequest.findOne({
+        where: { id: sourceRequestId, status: ['accepted', 'cancelled', 'manual', 'manual_internal', 'manual_review'] }, transaction,
+      });
       const row = request?.requestSnapshot.items.find((item) => item.orderItemId === sourceOrderItemId && item.productId === productId);
-      const result = request?.responseSnapshot?.find((item) => item.orderItemId === sourceOrderItemId);
+      const response = request?.acceptedSnapshot?.manualResponse || request?.responseSnapshot;
+      const result = response?.find((item) => item.orderItemId === sourceOrderItemId);
       if (!row || result?.availability !== 'unavailable') fail('Сначала примите ответ, в котором поставщик указал отсутствие товара');
       sourceQuantity = row.quantity;
       sourceProductVariationId = row.productVariationId ?? null;

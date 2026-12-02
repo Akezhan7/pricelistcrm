@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
+import { SupplierResponseInboxButton } from '../context/SupplierResponseInbox';
 import { Input } from './ui/Input';
 import { cn } from '../utils/cn';
 import { USER_ROLE_LABELS, type UserRole } from '../constants/userRoles';
@@ -336,6 +337,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ searchQuery, onSearchChange })
 
         {/* User */}
         <div className="border-t border-border p-3 flex-shrink-0">
+          {!isMobile && (
+            <div className={cn('mb-1 empty:hidden', showCollapsed && 'flex justify-center')}>
+              <SupplierResponseInboxButton compact={showCollapsed} />
+            </div>
+          )}
           <div className="relative">
             <button
               type="button"

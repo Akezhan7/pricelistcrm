@@ -117,9 +117,9 @@ function CollectionCard({ task, canAct, showAssignee, onUpdate }: {
         )}
         {(phone || whatsapp) && (
           <div className={cn('grid gap-2', phone && whatsapp && 'grid-cols-2')}>
-            {phone && <a href={`tel:${phone}`} className={contactStyles}><Phone size={16} aria-hidden /> Позвонить</a>}
+            {phone && <a href={`tel:${phone}`} className={cn(contactStyles, 'border-info/20 bg-info-light text-info-dark hover:bg-info/15')}><Phone size={16} aria-hidden /> Позвонить</a>}
             {whatsapp && (
-              <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer" className={contactStyles}>
+              <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer" className={cn(contactStyles, 'border-success/20 bg-success-light text-success-dark hover:bg-success/15')}>
                 <MessageCircle size={16} aria-hidden /> WhatsApp
               </a>
             )}
@@ -138,7 +138,7 @@ function CollectionCard({ task, canAct, showAssignee, onUpdate }: {
         {task.notes && <p className="whitespace-pre-wrap break-words text-body text-text-muted">{task.notes}</p>}
       </div>
       <details className="group border-t border-border-subtle">
-        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 text-body font-medium focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-yellow sm:px-5 [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between bg-warning-light px-4 text-body font-medium text-warning-dark focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-yellow sm:px-5 [&::-webkit-details-marker]:hidden">
           Товары · {items.length}
           <ChevronDown size={17} className="text-text-muted group-open:rotate-180" aria-hidden />
         </summary>

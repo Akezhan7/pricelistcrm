@@ -670,6 +670,7 @@ export type PaymentStatus = 'Не оплачено' | 'Частично опла
 export interface Order {
   id: number;
   orderNumber: string;
+  hasPendingSupplierResponse?: boolean;
   supplierId: number | null;
   supplier?: {
     id: number;

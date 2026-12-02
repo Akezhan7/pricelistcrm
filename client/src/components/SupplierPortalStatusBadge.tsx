@@ -10,6 +10,10 @@ const appearances: Record<SupplierRequestStatus, { variant: BadgeVariant; icon: 
   rejected: { variant: 'warning', icon: RotateCcw },
   withdrawn: { variant: 'default', icon: XCircle },
   superseded: { variant: 'default', icon: RotateCcw },
+  cancelled: { variant: 'danger', icon: XCircle },
+  manual: { variant: 'success', icon: CheckCircle2 },
+  manual_internal: { variant: 'success', icon: CheckCircle2 },
+  manual_review: { variant: 'warning', icon: MessageSquare },
 };
 export const SupplierPortalStatusBadge: React.FC<{ status: SupplierRequestStatus }> = ({ status }) => {
   const { variant, icon: Icon } = appearances[status];
