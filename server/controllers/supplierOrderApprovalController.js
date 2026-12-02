@@ -17,7 +17,7 @@ exports.history = handle(async (req) => {
   const sourceIds = requests[0]?.requestSnapshot?.items.map((item) => item.orderItemId) || [];
   const linked = sourceIds.length ? await ProcurementListItem.findAll({ where: { orderItemId: sourceIds }, attributes: ['orderItemId'] }) : [];
   const canShareAccess = ['admin', 'purchase_manager'].includes(req.user.role);
-  const account = canShareAccess && requests[0]?.supplierId === order.supplierId
+  const account = canShareAccess && !requests[0]?.requestSnapshot?.internalOnly && requests[0]?.supplierId === order.supplierId
     ? await SupplierPortalAccount.findOne({ where: { supplierId: order.supplierId, isActive: true } }) : null;
   return { requests, accessUrl: account ? getSupplierAccessUrl(account, Number(req.params.id)) : null,
     lifecycleItemIds: lifecycle.map((item) => item.orderItemId), linkedProcurementItemIds: linked.map((item) => item.orderItemId) };

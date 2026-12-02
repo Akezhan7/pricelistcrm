@@ -3,6 +3,7 @@ const { isDeepStrictEqual } = require('util');
 const { portalError, ensurePortalAccount } = require('./supplierPortalService');
 
 const ACTIVE_STATUSES = ['awaiting_supplier', 'awaiting_buyer'];
+const CONFIRMED_STATUSES = ['accepted', 'manual', 'manual_internal', 'manual_review'];
 const PUBLISH_STATUSES = ['Создана', 'Отправлена поставщику', 'Частично подтверждена', 'Подтверждена'];
 
 function money(value) {
@@ -86,8 +87,9 @@ function buildAcceptedItems({ snapshot, response, replacements = {}, lifecycleIt
 
 function assertSupplierApprovalAllowsAction({ order, request, action, hasReceipt = false }) {
   if (!request || ['withdrawn', 'superseded'].includes(request.status)) return;
-  if (request.status === 'accepted' && hasReceipt) return;
-  if (ACTIVE_STATUSES.includes(request.status) || request.status === 'rejected' || (request.status === 'accepted' && action === 'edit')) {
+  const confirmed = CONFIRMED_STATUSES.includes(request.status);
+  if (confirmed && hasReceipt) return;
+  if (ACTIVE_STATUSES.includes(request.status) || request.status === 'rejected' || (confirmed && action === 'edit')) {
     throw Object.assign(portalError(409, 'Сначала примите ответ поставщика или отзовите согласование с указанием причины'), { code: 'SUPPLIER_APPROVAL_REQUIRED' });
   }
 }
@@ -101,7 +103,7 @@ async function latestRequest(orderId, transaction) {
 async function assertOrderSupplierApproval({ order, transaction, action = 'advance' }) {
   const request = await latestRequest(order.id, transaction);
   const { WarehouseReceipt } = require('../models');
-  const hasReceipt = request?.status === 'accepted' && action === 'edit'
+  const hasReceipt = CONFIRMED_STATUSES.includes(request?.status) && action === 'edit'
     ? (await WarehouseReceipt.count({ where: { orderId: order.id }, transaction })) > 0 : false;
   assertSupplierApprovalAllowsAction({ order, request, action, hasReceipt });
 }
@@ -176,7 +178,7 @@ async function publishSupplierRequest({ orderId, actorId, publicComment = '', tr
     const contentHash = hashSnapshot(snapshot);
     const previous = await latestRequest(order.id, transaction);
     if (previous?.status === 'awaiting_supplier' && previous.contentHash === contentHash) return previous;
-    if (previous && ['awaiting_buyer', 'accepted'].includes(previous.status)) throw portalError(409, 'Сначала примите, верните или отзовите предыдущий ответ');
+    if (previous && ['awaiting_buyer', ...CONFIRMED_STATUSES].includes(previous.status)) throw portalError(409, 'Сначала примите, верните или отзовите предыдущий ответ');
     if (previous && ACTIVE_STATUSES.includes(previous.status)) await previous.update({ status: 'superseded',
       ...(await recordDecision(previous, 'superseded', actorId, 'Опубликована новая редакция', transaction)) }, { transaction });
     const request = await SupplierOrderRequest.create({ orderId: order.id, supplierId: order.supplierId,

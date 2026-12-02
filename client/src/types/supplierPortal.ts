@@ -1,7 +1,9 @@
-export type SupplierRequestStatus = 'awaiting_supplier' | 'awaiting_buyer' | 'accepted' | 'rejected' | 'withdrawn' | 'superseded';
+export type SupplierRequestStatus = 'awaiting_supplier' | 'awaiting_buyer' | 'accepted' | 'rejected' | 'withdrawn' | 'superseded' | 'cancelled' | 'manual' | 'manual_internal' | 'manual_review';
 export const supplierRequestLabels: Record<SupplierRequestStatus, string> = {
   awaiting_supplier: 'Ожидает ответа поставщика', awaiting_buyer: 'Ответ на согласовании', accepted: 'Согласовано',
   rejected: 'Нужно пересогласовать', withdrawn: 'Согласование отозвано', superseded: 'Предыдущая редакция',
+  cancelled: 'Отменена: нет в наличии', manual: 'Обработано вручную', manual_internal: 'Обработано вручную',
+  manual_review: 'Поздний ответ: есть расхождение',
 };
 export interface SupplierPortalAccount { id: number; supplierId: number; login: string | null; isActive: boolean; supplierName?: string; accessUrl?: string }
 export interface SupplierRequestItem {

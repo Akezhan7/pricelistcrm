@@ -64,9 +64,9 @@ const listOrders = handle(async (req) => {
   const page = Number(req.query.page || 1);
   if (!Number.isInteger(page) || page < 1 || page > 100000) throw portalError(400, 'Некорректная страница');
   const supplierId = req.supplierSession.supplierId;
-  const where = { supplierId, id: { [Op.in]: sequelize.literal(`(SELECT DISTINCT ON (order_id) id FROM supplier_order_requests WHERE supplier_id = ${sequelize.escape(supplierId)} ORDER BY order_id, revision DESC)`) } };
+  const where = { supplierId, id: { [Op.in]: sequelize.literal(`(SELECT DISTINCT ON (order_id) id FROM supplier_order_requests WHERE supplier_id = ${sequelize.escape(supplierId)} AND request_snapshot->>'internalOnly' IS DISTINCT FROM 'true' ORDER BY order_id, revision DESC)`) } };
   if (req.query.status) {
-    if (!['awaiting_supplier', 'awaiting_buyer', 'accepted', 'rejected', 'withdrawn', 'superseded'].includes(req.query.status)) throw portalError(400, 'Некорректный фильтр');
+    if (!['awaiting_supplier', 'awaiting_buyer', 'accepted', 'rejected', 'withdrawn', 'superseded', 'cancelled', 'manual', 'manual_review'].includes(req.query.status)) throw portalError(400, 'Некорректный фильтр');
     where.status = req.query.status;
   }
   const { count, rows } = await SupplierOrderRequest.findAndCountAll({ where, limit: 20, offset: (page - 1) * 20, order: [['createdAt', 'DESC']] });
@@ -76,7 +76,11 @@ const listOrders = handle(async (req) => {
     pagination: { page, total: count, pages: Math.ceil(count / 20) } };
 });
 const orderDetails = handle(async (req) => {
-  const requests = await SupplierOrderRequest.findAll({ where: { orderId: req.params.orderId, supplierId: req.supplierSession.supplierId }, order: [['revision', 'DESC']] });
+  const requests = await SupplierOrderRequest.findAll({
+    where: { orderId: req.params.orderId, supplierId: req.supplierSession.supplierId,
+      [Op.and]: sequelize.literal("request_snapshot->>'internalOnly' IS DISTINCT FROM 'true'") },
+    order: [['revision', 'DESC']],
+  });
   if (!requests.length) throw portalError(404, 'Заявка не найдена');
   return { requests: await publicRequests(requests) };
 });

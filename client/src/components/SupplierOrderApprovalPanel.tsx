@@ -82,7 +82,8 @@ export const SupplierOrderApprovalPanel: React.FC<{ order: Order; onChanged: () 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     const active = Boolean(request && ['awaiting_supplier', 'awaiting_buyer', 'rejected'].includes(request.status) && preReceipt);
-    const editBlocked = active || Boolean(request?.status === 'accepted' && preReceipt);
+    const confirmed = request && ['accepted', 'manual', 'manual_internal', 'manual_review'].includes(request.status);
+    const editBlocked = active || Boolean(confirmed && preReceipt);
     onStateChange({ editBlocked, advanceBlocked: active, whatsappBlocked: editBlocked && request?.status !== 'awaiting_supplier' });
   }, [request, preReceipt, onStateChange]);
   const publishable = order.type !== 'return' && Boolean(order.supplierId) && Number(order.paidAmount) === 0 && ['Создана', 'Отправлена поставщику', 'Подтверждена', 'Частично подтверждена'].includes(order.status);

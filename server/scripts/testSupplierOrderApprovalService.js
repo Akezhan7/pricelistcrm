@@ -43,4 +43,10 @@ assert.throws(() => assertSupplierApprovalAllowsAction({ order: { status: 'По�
 assert.doesNotThrow(() => assertSupplierApprovalAllowsAction({ order: { status: 'Подтверждена' }, request: { status: 'accepted' }, action: 'advance' }));
 assert.throws(() => assertSupplierApprovalAllowsAction({ order: { status: 'Закрыта' }, request: { status: 'accepted' }, action: 'edit' }), { statusCode: 409 });
 assert.doesNotThrow(() => assertSupplierApprovalAllowsAction({ order: { status: 'Принята на складе' }, request: { status: 'accepted' }, action: 'edit', hasReceipt: true }));
+for (const status of ['manual', 'manual_internal', 'manual_review']) {
+  const request = { status };
+  assert.throws(() => assertSupplierApprovalAllowsAction({ order: { status: 'Подтверждена' }, request, action: 'edit' }), { statusCode: 409 });
+  assert.doesNotThrow(() => assertSupplierApprovalAllowsAction({ order: { status: 'Подтверждена' }, request, action: 'advance' }));
+  assert.doesNotThrow(() => assertSupplierApprovalAllowsAction({ order: { status: 'Принята на складе' }, request, action: 'edit', hasReceipt: true }));
+}
 console.log('Supplier order approval rules tests passed');
