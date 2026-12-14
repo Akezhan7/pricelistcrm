@@ -88,6 +88,7 @@ class ProductsApi {
     page?: number;
     excludeSupplierId?: number;
     supplierStatus?: 'without';
+    categoryIds?: number[];
   }): Promise<ProductSearchPage> {
     const queryParams = new URLSearchParams();
 
@@ -99,6 +100,7 @@ class ProductsApi {
       queryParams.append('excludeSupplierId', String(params.excludeSupplierId));
     }
     if (params?.supplierStatus) queryParams.append('supplierStatus', params.supplierStatus);
+    if (params?.categoryIds?.length) queryParams.append('categoryIds', params.categoryIds.join(','));
 
     const url = queryParams.toString() ? `${this.baseUrl}?${queryParams}` : this.baseUrl;
     const response = await api.get<ApiResponse<{ products: Product[]; pagination: any }>>(url);

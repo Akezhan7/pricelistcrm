@@ -355,13 +355,14 @@ const getAllProducts = async (req, res) => {
       excludeSupplierId,
       lifecycleStatus,
       categoryId,
+      categoryIds,
       supplierStatus,
     } = req.query;
     const offset = (page - 1) * limit;
 
     let categoryFilter;
     try {
-      categoryFilter = buildProductCategoryFilter(categoryId);
+      categoryFilter = buildProductCategoryFilter(categoryId, categoryIds);
     } catch (error) {
       return res.status(400).json({
         success: false,

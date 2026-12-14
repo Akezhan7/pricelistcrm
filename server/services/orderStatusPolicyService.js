@@ -51,6 +51,15 @@ function canReceiveAtWarehouse(currentStatus, role) {
   return WAREHOUSE_RECEIPT_ROLES.includes(role) && WORKING_STATUSES.includes(currentStatus);
 }
 
+function assertExpectedOrderStatus(currentStatus, expectedStatus) {
+  if (expectedStatus === undefined || currentStatus === expectedStatus) return;
+
+  const error = new Error('Статус заявки изменился. Проверьте её и повторите действие.');
+  error.code = 'ORDER_STATUS_CHANGED';
+  error.statusCode = 409;
+  throw error;
+}
+
 function isDebtStatus(status) {
   return DEBT_STATUSES.includes(status);
 }
@@ -71,6 +80,7 @@ module.exports = {
   TERMINAL_STATUSES,
   getAvailableStatusTransitions,
   assertStatusTransitionAllowed,
+  assertExpectedOrderStatus,
   canReceiveAtWarehouse,
   isDebtStatus,
   assertOrderWorkflowOpen,

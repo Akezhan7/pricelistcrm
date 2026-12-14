@@ -25,6 +25,7 @@ import { DesignerKpiReport } from './pages/DesignerKpiReport';
 import { ManagerActivityReport } from './pages/ManagerActivityReport';
 import { SuppliersPage } from './pages/SuppliersPage';
 import { SupplierDetailsPage } from './pages/SupplierDetailsPage';
+import { SupplierPriceRequestsPage } from './pages/SupplierPriceRequestsPage';
 import { PriceListPage } from './pages/PriceListPage';
 import { ProcurementListPage } from './pages/ProcurementListPage';
 import { OrderDraftProvider } from './context/OrderDraftContext';
@@ -33,6 +34,7 @@ import { SupplierPortalAuthProvider } from './context/SupplierPortalAuthContext'
 import { SupplierPortalLogin } from './pages/SupplierPortalLogin';
 import { SupplierPortalAccess } from './pages/SupplierPortalAccess';
 import { SupplierPortalOrders } from './pages/SupplierPortalOrders';
+import { SupplierPortalPriceRequests } from './pages/SupplierPortalPriceRequests';
 import { SupplierPortalOrderDetails } from './pages/SupplierPortalOrderDetails';
 import { SupplierPortalInfoPage } from './pages/SupplierPortalInfoPage';
 
@@ -163,6 +165,8 @@ const AppRoutes: React.FC = () => {
           </ProtectedRoute>
         }
       />
+      <Route path="/suppliers/:id/price-requests" element={<ProtectedRoute><SupplierPriceRequestsPage /></ProtectedRoute>} />
+      <Route path="/suppliers/:id/price-requests/:requestId" element={<ProtectedRoute><SupplierPriceRequestsPage /></ProtectedRoute>} />
 
       <Route
         path="/price-list"
@@ -250,6 +254,8 @@ function ApplicationSurface() {
       <Route path="/supplier/access" element={<SupplierPortalAccess />} />
       <Route path="/supplier/orders" element={<SupplierPortalOrders />} />
       <Route path="/supplier/orders/:id" element={<SupplierPortalOrderDetails />} />
+      <Route path="/supplier/price-requests" element={<SupplierPortalPriceRequests />} />
+      <Route path="/supplier/price-requests/:id" element={<SupplierPortalPriceRequests />} />
       <Route path="/supplier/catalog" element={<SupplierPortalInfoPage section="catalog" />} />
       <Route path="/supplier/documents" element={<SupplierPortalInfoPage section="documents" />} />
       <Route path="/supplier/help" element={<SupplierPortalInfoPage section="help" />} />

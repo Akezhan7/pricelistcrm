@@ -5,7 +5,7 @@ import { ProcurementProductThumbnail } from './ProcurementProductThumbnail';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { formatPriceKZT } from '../utils/format';
 import { cn } from '../utils/cn';
-import { SupplierRequest, SupplierResponseItem } from '../types/supplierPortal';
+import type { SupplierRequest, SupplierResponseItem, SupplierResponsePhotos } from '../types/supplierPortal';
 
 const MAX_ORDER_ITEM_QUANTITY = 2147483647;
 
@@ -15,13 +15,14 @@ const availabilityOptions = [
   { value: 'replacement', label: 'Замена' },
 ] as const;
 
-export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit: (items: SupplierResponseItem[]) => Promise<void> }> = ({ request, onSubmit }) => {
+export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit: (items: SupplierResponseItem[], photos?: SupplierResponsePhotos) => Promise<void> }> = ({ request, onSubmit }) => {
   const { confirm } = useConfirmDialog();
   const [rows, setRows] = useState<SupplierResponseItem[]>(() => request.requestSnapshot.items.map((item) => ({
     orderItemId: item.orderItemId, availability: 'available', quantity: item.quantity,
     unitPrice: item.unitPrice, comment: '', replacementDescription: '',
   })));
   const [commentsOpen, setCommentsOpen] = useState<number[]>([]);
+  const [photos, setPhotos] = useState<SupplierResponsePhotos>({});
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -48,7 +49,7 @@ export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit
     if (!valid) { setError('Проверьте количество, цену и описание каждой замены'); submitting.current = false; return; }
     if (!(await confirm({ title: 'Отправить ответ закупщику?', message: `Итог предложения: ${formatPriceKZT(total)}. После отправки изменение ответа возможно через пересогласование.`, confirmLabel: 'Отправить ответ' }))) { submitting.current = false; return; }
     setBusy(true); setError('');
-    try { await onSubmit(rows); setDirty(false); } catch (err) { setError((err as Error).message); }
+    try { await onSubmit(rows, photos); setDirty(false); } catch (err) { setError((err as Error).message); }
     finally { submitting.current = false; setBusy(false); }
   }}>
     <div className="min-w-0 space-y-4">
@@ -72,7 +73,28 @@ export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit
               <div><label htmlFor={`price-${item.orderItemId}`} className="mb-1.5 block text-caption font-medium lg:sr-only">Цена, ₸</label><Input aria-label={`Цена: ${item.name}`} id={`price-${item.orderItemId}`} type="number" inputMode="decimal" required min={0} step="0.01" disabled={busy} className={cn('tabular-nums', Number(row.unitPrice) !== Number(item.unitPrice) && 'border-warning/50')} value={row.unitPrice} onChange={(event) => change(index, { unitPrice: event.target.value })} /></div>
             </> : <div className="col-span-2 flex min-h-11 items-center text-caption text-text-muted">Позиция не войдёт в поставку</div>}
             <div className="col-span-2 flex items-center justify-between lg:col-span-1 lg:min-h-11 lg:justify-end"><span className="text-caption text-text-muted lg:hidden">Сумма по позиции</span><span className={cn('text-body font-semibold tabular-nums', absent && 'text-text-muted')}>{Number.isFinite(lineTotal) ? formatPriceKZT(lineTotal) : '—'}</span></div>
-            {row.availability === 'replacement' && <div className="col-span-2 lg:col-span-5"><Input label="Что предлагаете взамен" aria-label={`Описание замены: ${item.name}`} id={`replacement-${item.orderItemId}`} placeholder="Например: хомут 4×350 вместо 4×300" required maxLength={1000} disabled={busy} value={row.replacementDescription} onChange={(event) => change(index, { replacementDescription: event.target.value })} /></div>}
+            {row.availability === 'replacement' && <div className="col-span-2 grid gap-3 sm:grid-cols-2 lg:col-span-5">
+              <Input label="Что предлагаете взамен" aria-label={`Описание замены: ${item.name}`} id={`replacement-${item.orderItemId}`} placeholder="Например: хомут 4×350 вместо 4×300" required maxLength={1000} disabled={busy} value={row.replacementDescription} onChange={(event) => change(index, { replacementDescription: event.target.value })} />
+              {photos[item.orderItemId] ? (
+                <div className="min-w-0 space-y-1">
+                  <p className="break-words text-caption">{photos[item.orderItemId].name}</p>
+                  <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => {
+                    setPhotos((current) => {
+                      const next = { ...current };
+                      delete next[item.orderItemId];
+                      return next;
+                    });
+                  }}>Убрать фото</Button>
+                </div>
+              ) : (
+                <Input label="Фото аналога" id={`replacement-photo-${item.orderItemId}`} type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  setDirty(true);
+                  setPhotos((current) => ({ ...current, [item.orderItemId]: file }));
+                }} />
+              )}
+            </div>}
             <div className="col-span-2 lg:col-span-5"><button type="button" disabled={busy} aria-label={`${commentOpen ? 'Скрыть' : row.comment ? 'Изменить' : 'Добавить'} комментарий: ${item.name}`} aria-expanded={commentOpen} aria-controls={`comment-panel-${item.orderItemId}`} onClick={() => setCommentsOpen((current) => commentOpen ? current.filter((id) => id !== item.orderItemId) : [...current, item.orderItemId])} className="inline-flex min-h-[2.25rem] items-center gap-1.5 rounded-md text-caption text-text-muted hover:text-brand-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yellow"><MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />{commentOpen ? 'Скрыть комментарий' : row.comment ? 'Комментарий добавлен' : 'Добавить комментарий'}</button>{commentOpen && <div id={`comment-panel-${item.orderItemId}`} className="mt-2"><Textarea aria-label={`Комментарий: ${item.name}`} id={`comment-${item.orderItemId}`} placeholder="Уточнение для закупщика" maxLength={2000} rows={2} disabled={busy} value={row.comment} onChange={(event) => change(index, { comment: event.target.value })} /></div>}</div>
           </section>;
         })}</div>

@@ -14,7 +14,9 @@ export interface SupplierRequestItem {
 export interface SupplierResponseItem {
   orderItemId: number; availability: 'available' | 'unavailable' | 'replacement'; quantity: number;
   unitPrice: string; comment: string; replacementDescription: string;
+  replacementPhoto?: { url: string };
 }
+export type SupplierResponsePhotos = Record<number, File>;
 export interface SupplierAcceptedItem {
   id: number; productId: number; productVariationId: number | null; quantity: number; priceAtPurchase: string;
   name?: string; article?: string; variationName?: string; variationValue?: string; variationSku?: string;

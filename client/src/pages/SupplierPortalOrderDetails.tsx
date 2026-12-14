@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCircle2, ChevronDown, Clock3, FileText, MessageSquare, 
 import { SupplierPortalLayout } from '../components/SupplierPortalLayout';
 import { SupplierPortalStatusBadge } from '../components/SupplierPortalStatusBadge';
 import { SupplierResponseForm } from '../components/SupplierResponseForm';
+import { SupplierReplacementPhoto } from '../components/SupplierReplacementPhoto';
 import { ProcurementProductThumbnail } from '../components/ProcurementProductThumbnail';
 import { Alert, Button, Select } from '../components/ui';
 import { useSupplierPortalAuth } from '../context/SupplierPortalAuthContext';
@@ -53,8 +54,8 @@ export const SupplierPortalOrderDetails: React.FC = () => {
       {request.requestSnapshot.publicComment && <details className="group rounded-xl border border-border-subtle border-l-[3px] border-l-brand-yellow bg-brand-white p-4"><summary className="flex cursor-pointer list-none items-start gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yellow [&::-webkit-details-marker]:hidden"><MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" aria-hidden /><span className="min-w-0 flex-1"><span className="block text-caption font-semibold">Комментарий закупщика</span><span className="mt-1 block truncate text-caption text-text-muted group-open:hidden">{request.requestSnapshot.publicComment}</span></span><ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-text-muted transition-transform group-open:rotate-180" aria-hidden /></summary><p className="mt-2 whitespace-pre-wrap break-words pl-7 text-body leading-relaxed text-text-muted">{request.requestSnapshot.publicComment}</p></details>}
       {request.decisionReason && <Alert variant="warning" title="Решение закупщика"><p className="whitespace-pre-wrap break-words">{request.decisionReason}</p></Alert>}
       {lateReply && editable && <p className="text-body text-text-muted">Менеджер уже зафиксировал условия. Ваш ответ сохранится для сверки.</p>}
-      {editable ? <SupplierResponseForm key={request.id} request={request} onSubmit={async (items) => {
-        try { await supplierPortalApi.respond(Number(id), request.id, items); }
+      {editable ? <SupplierResponseForm key={request.id} request={request} onSubmit={async (items, photos) => {
+        try { await supplierPortalApi.respond(Number(id), request.id, items, photos); }
         catch (err) {
           // Resolve an ambiguous network result before permitting another submission.
           try {
@@ -82,6 +83,7 @@ export const SupplierPortalOrderDetails: React.FC = () => {
             return <section key={item.orderItemId} className="grid gap-3 px-4 py-5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
               <div className="flex min-w-0 gap-3"><ProcurementProductThumbnail key={accepted?.productId ?? item.productId} product={{ name: accepted?.name || item.name, image: (accepted ? accepted.image : item.image) ?? undefined }} /><div className="min-w-0"><h3 className="break-words text-body font-semibold">{accepted?.name || item.name}{variationName ? ` · ${variationName}: ${variationValue || ''}` : ''}</h3><p className="mt-1 break-all text-caption text-text-muted">{accepted?.variationSku || accepted?.article || item.variationSku || item.article}</p><p className="mt-1.5 text-caption text-text-muted">Запрошено: {item.quantity} × {formatPriceKZT(Number(item.unitPrice))}</p>{response?.availability === 'replacement' && <p className="mt-2 break-words text-body text-warning-dark">Предложена замена: {response.replacementDescription}</p>}{response?.comment && <p className="mt-2 whitespace-pre-wrap break-words text-body text-text-muted">{response.comment}</p>}</div></div>
               <div className="pl-[3.75rem] lg:pl-0 lg:text-right">{absent ? <span className="text-caption font-medium text-danger-dark">Нет в наличии</span> : <><p className="text-body font-semibold tabular-nums">{quantity} × {formatPriceKZT(Number(price))}</p><p className="mt-1 text-caption text-text-muted">{formatPriceKZT(quantity * Number(price))}</p></>}</div>
+              <SupplierReplacementPhoto path={response?.replacementPhoto?.url} />
             </section>;
           })}</div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle bg-surface-page px-5 py-5"><span className="text-body font-medium">{request.acceptedSnapshot ? 'Согласовано к поставке' : request.responseSnapshot ? 'Итого в вашем ответе' : 'Итого по запросу'}</span><span className="text-2xl font-bold tabular-nums tracking-tight">{formatPriceKZT(request.acceptedSnapshot ? Number(request.acceptedSnapshot.totalAmount) : (offeredTotal ?? originalTotal) / 100)}</span></div>

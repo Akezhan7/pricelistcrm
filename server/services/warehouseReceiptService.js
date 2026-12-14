@@ -24,7 +24,7 @@ function buildWarehouseReceiptPlan({ order, items } = {}) {
   const seenOrderItemIds = new Set();
   const receiptItems = [];
   const orderItemUpdates = [];
-  let totalAmount = 0;
+  let totalCents = 0;
   let hasDiscrepancy = false;
 
   for (const input of receivedItems) {
@@ -51,9 +51,9 @@ function buildWarehouseReceiptPlan({ order, items } = {}) {
     }
 
     const discrepancy = expectedQuantity - receivedQuantity;
-    const lineTotal = receivedQuantity * priceAtPurchase;
+    const lineCents = receivedQuantity * Math.round(priceAtPurchase * 100);
     if (discrepancy !== 0) hasDiscrepancy = true;
-    totalAmount += lineTotal;
+    totalCents += lineCents;
 
     receiptItems.push({
       orderItemId,
@@ -67,10 +67,11 @@ function buildWarehouseReceiptPlan({ order, items } = {}) {
       id: orderItemId,
       orderedQuantity: expectedQuantity,
       quantity: receivedQuantity,
-      totalPrice: lineTotal.toFixed(2),
+      totalPrice: (lineCents / 100).toFixed(2),
     });
   }
 
+  const totalAmount = totalCents / 100;
   const paidAmount = Number(order.paidAmount || 0);
   if (!Number.isFinite(paidAmount) || paidAmount < 0) {
     throw requestError(409, 'Order paid amount is invalid');

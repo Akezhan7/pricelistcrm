@@ -837,6 +837,7 @@ export interface UpdateOrderDto {
 
 export interface ChangeOrderStatusDto {
   status: OrderStatus;
+  expectedStatus?: OrderStatus;
   comment?: string;
 }
 
@@ -1141,6 +1142,7 @@ export interface CollectorTasksResponse {
 
 export interface AssignCollectorDto {
   collectorId: number;
+  expectedStatus?: OrderStatus;
   notes?: string;
 }
 
@@ -1202,6 +1204,11 @@ export interface ReceiveOrderDto {
     notes?: string;
   }>;
   notes?: string;
+  payment?: {
+    amount: string;
+    method: 'Наличные' | 'Перевод' | 'Карта' | 'Другое';
+    expectedPaidAmount: string;
+  } | null;
 }
 
 export interface PendingReceiptOrder extends Order {

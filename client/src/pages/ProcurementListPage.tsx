@@ -549,13 +549,11 @@ export const ProcurementListPage: React.FC = () => {
   const getAppendableOrders = (supplierId: number) => (
     appendableOrders.filter((order) => order.supplierId === supplierId)
   );
-  // Если у поставщика одна подходящая заявка — по умолчанию добавляем в неё, иначе создаём новую
   const getOrderChoice = (supplierId: number): number | 'new' => {
     const options = getAppendableOrders(supplierId);
     const choice = orderChoices[supplierId];
-    if (choice === 'new') return 'new';
     if (typeof choice === 'number' && options.some((order) => order.id === choice)) return choice;
-    return options.length === 1 ? options[0].id : 'new';
+    return 'new';
   };
   const visibleItems = useMemo(() => {
     const items = list?.items || [];
@@ -591,6 +589,7 @@ export const ProcurementListPage: React.FC = () => {
     try {
       const result = await procurementListsApi.createOrders(targets);
       applyListData(result);
+      setOrderChoices({});
       setCreatedOrders(result.orders);
       toast.success(
         result.blocked.length > 0

@@ -13,6 +13,7 @@ const {
   ProductLifecyclePurchase,
   ProductActionHistory,
   StockHistory,
+  CollectorTask,
 } = require('../models');
 const { Op } = require('sequelize');
 const { validationResult } = require('express-validator');
@@ -20,6 +21,8 @@ const { getStockStatus } = require('./productController');
 const { assertOrderHasSupplier } = require('../services/orderSupplierPolicyService');
 const { canReceiveAtWarehouse } = require('../services/orderStatusPolicyService');
 const { recalculateSupplierDebt } = require('./paymentController');
+const { recordOrderPayment } = require('./orderController');
+const { toCents } = require('../services/collectorWorkdayService');
 const {
   buildLifecycleReceiptUpdates,
   buildWarehouseReceiptPlan,
@@ -41,14 +44,14 @@ const getPendingReceipts = async (req, res) => {
     const { page = 1, limit = 20 } = req.query;
     const offset = (page - 1) * limit;
 
-    // Обычная очередь склада сохраняет только заявки на этапе сбора.
     const { count, rows: orders } = await Order.findAndCountAll({
       where: {
         isActive: true,
         supplierId: { [Op.ne]: null },
-        status: {
-          [Op.in]: ['Забрана', 'В сборе'],
-        },
+        [Op.or]: [
+          { status: { [Op.in]: ['Забрана', 'В сборе'] } },
+          { status: 'Доставка', type: 'purchase' },
+        ],
       },
       include: [
         {
@@ -74,9 +77,10 @@ const getPendingReceipts = async (req, res) => {
           attributes: ['id', 'name'],
         },
       ],
+      distinct: true,
       limit: parseInt(limit),
       offset,
-      order: [['expectedDeliveryDate', 'ASC']],
+      order: [['expectedDeliveryDate', 'ASC'], ['id', 'ASC']],
     });
 
     res.json({
@@ -161,6 +165,20 @@ const receiveOrder = async (req, res) => {
       order: { ...order.get({ plain: true }), items: orderItems },
       items: req.body.items,
     });
+    const payment = req.body.payment;
+    const paidCents = toCents(order.paidAmount || 0);
+    const paymentCents = payment ? toCents(payment.amount) : 0;
+    if (payment && order.type !== 'purchase') {
+      throw Object.assign(new Error('Оплата при приёмке доступна для заявок на закуп'), { statusCode: 409 });
+    }
+    if (payment && toCents(payment.expectedPaidAmount) !== paidCents) {
+      throw Object.assign(new Error('Учтённая оплата изменилась. Проверьте сумму и подтвердите приёмку снова.'), {
+        statusCode: 409, code: 'RECEIPT_PAYMENT_CHANGED', paidAmount: order.paidAmount,
+      });
+    }
+    if (paymentCents > 0 && paidCents + paymentCents > toCents(plan.totalAmount)) {
+      throw Object.assign(new Error('Сумма оплаты превышает остаток по фактически принятому товару'), { statusCode: 400 });
+    }
     const now = new Date();
     const receipt = await WarehouseReceipt.create({
       orderId: order.id,
@@ -283,17 +301,39 @@ const receiveOrder = async (req, res) => {
       totalAmount: plan.totalAmount.toFixed(2),
       paymentStatus: plan.paymentStatus,
     }, { transaction });
+    const [completedAssignments] = await CollectorTask.update({ status: 'completed' }, {
+      where: { orderId: order.id, status: { [Op.in]: ['pending', 'in_progress'] } },
+      transaction,
+    });
+    const receiptComment = plan.hasDiscrepancy
+      ? `Принято с расхождениями. Итоговая сумма: ${plan.totalAmount.toFixed(2)} ₸.`
+      : 'Принято полностью.';
     await OrderStatusHistory.create({
       orderId: order.id,
       oldStatus,
       newStatus: 'Принята на складе',
       changedBy: req.user.id,
-      comment: plan.hasDiscrepancy
-        ? `Принято с расхождениями. Итоговая сумма: ${plan.totalAmount.toFixed(2)} ₸. ${req.body.notes || ''}`.trim()
-        : `Принято полностью. ${req.body.notes || ''}`.trim(),
+      comment: [
+        receiptComment,
+        completedAssignments > 0 && 'Сбор завершён при приёмке на складе.',
+        payment === null && 'Дополнительной оплаты не было.',
+        req.body.notes,
+      ].filter(Boolean).join(' '),
       changedAt: now,
     }, { transaction });
-    await recalculateSupplierDebt(order.supplierId, { transaction });
+    if (payment) {
+      await recordOrderPayment({
+        order,
+        paymentAmount: paymentCents / 100,
+        newPaidAmount: (paidCents + paymentCents) / 100,
+        actorId: req.user.id,
+        paymentMethod: payment.method,
+        comment: 'Оплата отмечена при приёмке на складе',
+        transaction,
+      });
+    } else {
+      await recalculateSupplierDebt(order.supplierId, { transaction });
+    }
 
     await transaction.commit();
     transactionFinished = true;
@@ -333,6 +373,7 @@ const receiveOrder = async (req, res) => {
           ? 'Ошибка приёмки заявки'
           : error.message,
       code: error.code,
+      ...(error.code === 'RECEIPT_PAYMENT_CHANGED' && { paidAmount: error.paidAmount }),
     });
   }
 };

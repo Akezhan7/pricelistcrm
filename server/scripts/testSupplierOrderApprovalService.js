@@ -18,6 +18,10 @@ const response = [
 ];
 const normalized = normalizeSupplierResponse(snapshot, response);
 assert.equal(normalized[0].unitPrice, '2.30');
+const replacementPhoto = { url: '/uploads/supplier-response-test.png', sha256: 'test-digest' };
+assert.deepEqual(normalizeSupplierResponse(snapshot, response, new Map([[12, replacementPhoto]]))[1].replacementPhoto, replacementPhoto);
+assert.equal(normalizeSupplierResponse(snapshot, [response[0], { ...response[1], replacementPhoto }])[1].replacementPhoto, undefined);
+assert.throws(() => normalizeSupplierResponse(snapshot, response, new Map([[11, replacementPhoto]])), { statusCode: 400 });
 const full = normalizeSupplierResponse(snapshot, snapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'available', quantity: item.quantity, unitPrice: '4.00' })));
 assert.equal(buildAcceptedItems({ snapshot, response: full }).status, 'Подтверждена');
 const increased = normalizeSupplierResponse(snapshot, [{ ...full[0], quantity: 11 }, full[1]]);

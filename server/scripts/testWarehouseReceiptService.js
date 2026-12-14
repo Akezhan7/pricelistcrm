@@ -70,6 +70,19 @@ function testRejectsUnaccountedOverpayment() {
   }), /already paid/i);
 }
 
+function testFullyPaidReceiptWithFractionalUnitPrice() {
+  const plan = buildWarehouseReceiptPlan({
+    order: {
+      paidAmount: '0.87',
+      items: [{ id: 11, productId: 101, quantity: 3, priceAtPurchase: '0.29' }],
+    },
+    items: [{ orderItemId: 11, productId: 101, receivedQuantity: 3 }],
+  });
+
+  assert.strictEqual(plan.totalAmount, 0.87);
+  assert.strictEqual(plan.paymentStatus, 'Оплачено');
+}
+
 function testAdvancesOnlyLifecycleItemsActuallyReceived() {
   const receivedAt = new Date('2026-09-08T10:00:00Z');
   const updates = buildLifecycleReceiptUpdates({
@@ -115,6 +128,7 @@ function testAdvancesOnlyLifecycleItemsActuallyReceived() {
 testUsesActualQuantitiesForFinalOrder();
 testRejectsIncompleteOrDuplicatedReceipt();
 testRejectsUnaccountedOverpayment();
+testFullyPaidReceiptWithFractionalUnitPrice();
 testAdvancesOnlyLifecycleItemsActuallyReceived();
 
 console.log('Warehouse receipt service test passed');

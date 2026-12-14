@@ -16,10 +16,13 @@ export type CollectorCashMovementInput = {
 
 const collectorApi = {
   async getMyTasks(
-    params: { bucket: CollectorTaskBucket; day: string; page: number },
+    params: { bucket: CollectorTaskBucket; day: string },
     signal: AbortSignal,
   ): Promise<CollectorTasksResponse> {
-    const { data } = await api.get<ApiResponse<CollectorTasksResponse>>(tasksUrl, { params, signal });
+    const { data } = await api.get<ApiResponse<CollectorTasksResponse>>(tasksUrl, {
+      params: { ...params, all: true },
+      signal,
+    });
     if (!data.success || !data.data) {
       throw new Error(data.message || 'Не удалось загрузить заявки');
     }

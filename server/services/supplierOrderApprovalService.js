@@ -33,12 +33,15 @@ function hashSnapshot(snapshot) {
   return createHash('sha256').update(JSON.stringify(data)).digest('hex');
 }
 
-function normalizeSupplierResponse(snapshot, items) {
+function normalizeSupplierResponse(snapshot, items, photos = new Map()) {
   if (!Array.isArray(items) || items.length !== snapshot.items.length) throw portalError(400, 'Ответьте на каждую позицию заявки');
   const byId = new Map();
   for (const item of items) {
     if (!item || !Number.isInteger(item.orderItemId) || byId.has(item.orderItemId)) throw portalError(400, 'Некорректные или повторные позиции');
     byId.set(item.orderItemId, item);
+  }
+  for (const orderItemId of photos.keys()) {
+    if (byId.get(orderItemId)?.availability !== 'replacement') throw portalError(400, 'Фото можно приложить к предлагаемой замене');
   }
   return snapshot.items.map((original) => {
     const item = byId.get(original.orderItemId);
@@ -52,9 +55,11 @@ function normalizeSupplierResponse(snapshot, items) {
     const replacementDescription = typeof item.replacementDescription === 'string' ? item.replacementDescription.trim() : '';
     if (comment.length > 2000 || replacementDescription.length > 1000) throw portalError(400, 'Слишком длинный комментарий или описание');
     if (item.availability === 'replacement' && !replacementDescription) throw portalError(400, 'Опишите предлагаемый товар на замену');
+    const photo = photos.get(item.orderItemId);
     return { orderItemId: original.orderItemId, availability: item.availability, quantity: item.quantity,
       unitPrice: unavailable ? '0.00' : money(item.unitPrice), comment,
-      replacementDescription: item.availability === 'replacement' ? replacementDescription : '' };
+      replacementDescription: item.availability === 'replacement' ? replacementDescription : '',
+      ...(photo && { replacementPhoto: photo }) };
   });
 }
 
@@ -191,7 +196,7 @@ async function publishSupplierRequest({ orderId, actorId, publicComment = '', tr
   }, transaction);
 }
 
-async function submitSupplierResponse({ orderId, requestId, supplierAccountId, supplierId, items }) {
+async function submitSupplierResponse({ orderId, requestId, supplierAccountId, supplierId, items, photos }) {
   const { SupplierOrderRequest, SupplierPortalAccount, Supplier } = require('../models');
   const { queueSupplierResponseNotification } = require('./supplierResponseNotifications');
   return lockedOrder(orderId, async (order, transaction) => {
@@ -200,9 +205,12 @@ async function submitSupplierResponse({ orderId, requestId, supplierAccountId, s
     if (!account?.isActive || !supplier?.isActive || Number(account.supplierId) !== Number(supplierId)) throw portalError(401, 'Доступ отключён');
     const request = await SupplierOrderRequest.findOne({ where: { id: requestId, orderId, supplierId }, transaction, lock: true });
     if (!request || request.requestSnapshot.internalOnly) throw portalError(404, 'Запрос не найден');
-    const response = normalizeSupplierResponse(request.requestSnapshot, items);
+    const response = normalizeSupplierResponse(request.requestSnapshot, items, photos);
     if (request.responseSnapshot) {
-      if (isDeepStrictEqual(request.responseSnapshot, response)) return request;
+      const compareUploads = (rows) => rows.map(({ replacementPhoto, ...row }) => ({
+        ...row, replacementPhotoHash: replacementPhoto?.sha256,
+      }));
+      if (isDeepStrictEqual(compareUploads(request.responseSnapshot), compareUploads(response))) return request;
       throw portalError(409, 'Ответ уже отправлен. Обновите заявку');
     }
     const latest = await latestRequest(orderId, transaction);

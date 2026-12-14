@@ -24,11 +24,14 @@ test('supplier submits unavailable and replacement rows without changing the ori
   fireEvent.click(screen.getByRole('radio', { name: 'Нет: Картон' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Замена: Хомут 4×300' }));
   fireEvent.change(screen.getByLabelText('Описание замены: Хомут 4×300'), { target: { value: 'Хомут 4×350' } });
+  const photo = new File(['image'], 'replacement.png', { type: 'image/png' });
+  fireEvent.change(screen.getByLabelText('Фото аналога'), { target: { files: [photo] } });
   fireEvent.click(screen.getByRole('button', { name: 'Подтвердить ответ' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Отправить ответ' }));
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
   expect(submit.mock.calls[0][0][0]).toMatchObject({ orderItemId: 11, availability: 'unavailable', quantity: 0 });
   expect(submit.mock.calls[0][0][1]).toMatchObject({ orderItemId: 12, availability: 'replacement', replacementDescription: 'Хомут 4×350' });
+  expect(submit.mock.calls[0][1]).toEqual({ 12: photo });
   expect(request.requestSnapshot.items[0].quantity).toBe(5);
 });
 

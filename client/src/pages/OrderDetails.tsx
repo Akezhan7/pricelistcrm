@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { isAxiosError } from 'axios';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useSupplierResponseInbox } from '../context/SupplierResponseInbox';
 import {
@@ -30,6 +31,7 @@ import { Layout } from '../components/Layout';
 import { ProcurementProductThumbnail } from '../components/ProcurementProductThumbnail';
 import { SupplierOrderApprovalPanel, SupplierApprovalGate } from '../components/SupplierOrderApprovalPanel';
 import { useAuth } from '../context/AuthContext';
+import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { useToast } from '../context/ToastContext';
 import ordersApi from '../services/ordersApi';
 import ChangeOrderStatusModal from '../components/ChangeOrderStatusModal';
@@ -111,6 +113,7 @@ const OrderDetails: React.FC = () => {
   const supplierInbox = useSupplierResponseInbox();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { confirm } = useConfirmDialog();
   const toast = useToast();
 
   const canEditOrders = user?.role === 'admin' || user?.role === 'purchase_manager';
@@ -130,6 +133,7 @@ const OrderDetails: React.FC = () => {
   const [showEditOrderModal, setShowEditOrderModal] = useState(false);
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [settlementLoading, setSettlementLoading] = useState(false);
+  const [warehouseTransferLoading, setWarehouseTransferLoading] = useState(false);
   const [payments, setPayments] = useState<any[]>([]);
   const [whatsappLoading, setWhatsappLoading] = useState(false);
   const [showConfirmationForm, setShowConfirmationForm] = useState(false);
@@ -336,14 +340,49 @@ const OrderDetails: React.FC = () => {
     }
 
     try {
-      await ordersApi.assignCollector(order.id, { collectorId: selectedCollectorId });
+      await ordersApi.assignCollector(order.id, { collectorId: selectedCollectorId, expectedStatus: order.status });
       toast.success('Сборщик успешно назначен');
       setShowCollectorAssign(false);
       setSelectedCollectorId(null);
       loadOrder();
-    } catch (error: any) {
-      console.error('Ошибка назначения сборщика:', error);
-      toast.error('Ошибка при назначении сборщика');
+    } catch (error: unknown) {
+      const response = isAxiosError<{ message?: string; code?: string }>(error) ? error.response?.data : undefined;
+      toast.error(response?.message || 'Ошибка при назначении сборщика');
+      if (response?.code === 'ORDER_STATUS_CHANGED') {
+        setShowCollectorAssign(false);
+        setSelectedCollectorId(null);
+        await loadOrder();
+      }
+    }
+  };
+
+  const handleTransferToWarehouse = async () => {
+    if (!order || warehouseTransferLoading) return;
+
+    const approved = await confirm({
+      title: 'Передать заявку на склад?',
+      message: 'Заявка появится в «Приёмке товара». Остатки обновятся после сверки и проведения приёмки.',
+      confirmLabel: 'Передать на склад',
+    });
+    if (!approved) return;
+
+    setWarehouseTransferLoading(true);
+    try {
+      await ordersApi.changeOrderStatus(order.id, {
+        status: 'Доставка',
+        expectedStatus: order.status,
+        comment: 'Передана на склад без сборщика',
+      });
+      setShowCollectorAssign(false);
+      setSelectedCollectorId(null);
+      toast.success('Заявка передана на склад');
+      await loadOrder();
+    } catch (error: unknown) {
+      const response = isAxiosError<{ message?: string; code?: string }>(error) ? error.response?.data : undefined;
+      toast.error(response?.message || 'Не удалось передать заявку на склад');
+      if (response?.code === 'ORDER_STATUS_CHANGED') await loadOrder();
+    } finally {
+      setWarehouseTransferLoading(false);
     }
   };
 
@@ -368,6 +407,21 @@ const OrderDetails: React.FC = () => {
     if (!order) return [];
 
     const actions: HeaderAction[] = [];
+    const confirmed = ['Подтверждена', 'Частично подтверждена'].includes(order.status);
+    const canTransferToWarehouse = canEditOrders && order.type === 'purchase' && confirmed
+      && statusOptions?.availableStatuses.includes('Доставка');
+
+    if (canTransferToWarehouse) {
+      actions.push({
+        key: 'warehouse-transfer',
+        label: 'Передать на склад',
+        icon: Warehouse,
+        onClick: () => void handleTransferToWarehouse(),
+        variant: 'primary',
+        primary: true,
+        loading: warehouseTransferLoading,
+      });
+    }
 
     if (canEditOrders && ['Создана', 'Отправлена поставщику'].includes(order.status) && order.supplier?.whatsapp) {
       actions.push({
@@ -437,13 +491,14 @@ const OrderDetails: React.FC = () => {
       });
     }
 
-    if (canAssignCollector && ['Подтверждена', 'Частично подтверждена'].includes(order.status)) {
+    if (canAssignCollector && confirmed) {
       actions.push({
         key: 'collector',
         label: 'Назначить сборщика',
         icon: UserPlus,
         onClick: () => setShowCollectorAssign(!showCollectorAssign),
         variant: 'outline',
+        disabled: warehouseTransferLoading,
       });
     }
 
@@ -454,7 +509,7 @@ const OrderDetails: React.FC = () => {
         icon: Warehouse,
         onClick: () => navigate(`/warehouse/receipt?orderId=${order.id}`),
         variant: 'primary',
-        primary: true,
+        primary: !canTransferToWarehouse,
       });
     }
 
@@ -497,7 +552,7 @@ const OrderDetails: React.FC = () => {
     return actions.map((action) => ({ ...action, disabled: action.disabled ||
       (action.key === 'whatsapp' && approvalGate.whatsappBlocked) ||
       (['edit', 'delete', 'confirm', 'partial'].includes(action.key) && approvalGate.editBlocked) ||
-      (['status', 'payment', 'collector', 'warehouse-receipt'].includes(action.key) && approvalGate.advanceBlocked) }));
+      (['status', 'payment', 'collector', 'warehouse-transfer', 'warehouse-receipt'].includes(action.key) && approvalGate.advanceBlocked) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     order,
@@ -509,6 +564,7 @@ const OrderDetails: React.FC = () => {
     whatsappLoading,
     showConfirmationForm,
     statusOptions,
+    warehouseTransferLoading,
     navigate,
     showCollectorAssign,
     settlementLoading,
@@ -517,6 +573,7 @@ const OrderDetails: React.FC = () => {
 
   const primaryActions = headerActions.filter((a) => a.primary);
   const secondaryActions = headerActions.filter((a) => !a.primary);
+  const showsWarehouseTransfer = primaryActions.some((action) => action.key === 'warehouse-transfer');
 
   const renderActionButton = (action: HeaderAction, fullWidth = false) => (
     <Button
@@ -718,9 +775,11 @@ const OrderDetails: React.FC = () => {
                   loading={action.loading}
                   disabled={action.disabled}
                   fullWidth
-                  className={cn('flex-1 min-h-11', action.className)}
+                  className={cn('flex-1 min-h-11', showsWarehouseTransfer && 'min-w-0', action.className)}
                 >
-                  <span className="truncate">{action.label}</span>
+                  <span className={action.key === 'warehouse-transfer' ? 'whitespace-normal leading-tight' : 'truncate'}>
+                    {action.label}
+                  </span>
                 </Button>
               ))}
               {(secondaryActions.length > 0 || primaryActions.length > 2) && (

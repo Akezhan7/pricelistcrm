@@ -6,7 +6,7 @@ import { useSupplierPortalAuth } from '../context/SupplierPortalAuthContext';
 
 function readLink() {
   const params = new URLSearchParams(window.location.hash.slice(1));
-  return { key: params.get('key') || '', order: params.get('order') || '' };
+  return { key: params.get('key') || '', order: params.get('order') || '', priceRequest: params.get('priceRequest') || '' };
 }
 
 export const SupplierPortalAccess: React.FC = () => {
@@ -33,13 +33,16 @@ export const SupplierPortalAccess: React.FC = () => {
     }
     loginWithLink(link.key).then(() => {
       const orderId = Number(link.order);
-      const target = /^\d+$/.test(link.order) && Number.isSafeInteger(orderId) && orderId > 0
-        ? `/supplier/orders/${orderId}` : '/supplier/orders';
+      const priceId = Number(link.priceRequest);
+      const target = /^\d+$/.test(link.priceRequest) && Number.isSafeInteger(priceId) && priceId > 0
+        ? `/supplier/price-requests/${priceId}`
+        : /^\d+$/.test(link.order) && Number.isSafeInteger(orderId) && orderId > 0
+          ? `/supplier/orders/${orderId}` : '/supplier/orders';
       if (!cancelled) navigate(target, { replace: true });
     }).catch((err: Error) => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setBusy(false); });
     return () => { cancelled = true; };
-  }, [link.key, link.order, attempt, loginWithLink, navigate]);
+  }, [link.key, link.order, link.priceRequest, attempt, loginWithLink, navigate]);
 
   return <main className="flex min-h-screen items-center justify-center bg-surface-page px-4 py-8">
     <div className="w-full max-w-sm">

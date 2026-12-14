@@ -3,7 +3,7 @@ const { sequelize, CollectorTask, CollectorCashMovement, Order, Payment, User } 
 const { lockAndCheckOrder } = require('../services/supplierOrderApprovalService');
 const { assertOrderHasSupplier } = require('../services/orderSupplierPolicyService');
 const { currentWorkday, workdayFilters, toCents, orderAmountDue, canRecordCollectionPayment } = require('../services/collectorWorkdayService');
-const { recordOrderCashPayment } = require('./orderController');
+const { recordOrderPayment } = require('./orderController');
 
 const COLLECTOR_ROLES = ['collector', 'admin'];
 
@@ -29,7 +29,7 @@ async function payCollectedOrder(req, res) {
     const amount = orderAmountDue(order);
     if (amount === 0) fail('Заявка уже оплачена');
     if (toCents(amount) !== toCents(req.body.expectedAmount)) fail('Остаток к оплате изменился. Проверьте сумму');
-    return recordOrderCashPayment({
+    return recordOrderPayment({
       order,
       paymentAmount: amount,
       newPaidAmount: Number(order.totalAmount),

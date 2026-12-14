@@ -5,7 +5,7 @@ import { Layout } from '../components/Layout';
 import { CollectorCashSummary } from '../components/CollectorCashSummary';
 import { ProcurementProductThumbnail } from '../components/ProcurementProductThumbnail';
 import { SupplierSearchPanel } from '../components/SupplierSearchPanel';
-import { Badge, Button, EmptyState, Pagination, Spinner } from '../components/ui';
+import { Badge, Button, EmptyState, Spinner } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { useToast } from '../context/ToastContext';
@@ -20,6 +20,7 @@ const workdayFormatter = new Intl.DateTimeFormat('en-CA', {
 const collectionTimeFormatter = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Asia/Qyzylorda', hour: '2-digit', minute: '2-digit',
 });
+const orderPlural = new Intl.PluralRules('ru-RU');
 
 function workday() {
   const parts = Object.fromEntries(workdayFormatter.formatToParts(new Date()).map(({ type, value }) => [type, value]));
@@ -29,10 +30,31 @@ function workday() {
 const statusLabels = { pending: 'К забору', in_progress: 'В работе', completed: 'Забрано' } as const;
 const contactStyles = 'flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border-subtle px-2 text-body font-medium hover:bg-surface-inset focus-visible:ring-2 focus-visible:ring-brand-yellow';
 
-function CollectionCard({ task, canAct, showAssignee, onUpdate }: {
+type CollectionGroup = {
+  key: string;
+  supplier: NonNullable<CollectorTask['order']>['supplier'];
+  tasks: CollectorTask[];
+};
+
+function groupBySupplier(tasks: CollectorTask[]): CollectionGroup[] {
+  const groups = new Map<string, CollectionGroup>();
+  for (const task of tasks) {
+    if (!task.order) continue;
+    const { supplier } = task.order;
+    const key = supplier ? `supplier-${supplier.id}` : `order-${task.orderId}`;
+    const group = groups.get(key);
+    if (group) group.tasks.push(task);
+    else groups.set(key, { key, supplier, tasks: [task] });
+  }
+  return Array.from(groups.values());
+}
+
+function CollectionCard({ task, canAct, showAssignee, supplierDetails, showDeliveryLocation, onUpdate }: {
   task: CollectorTask;
   canAct: boolean;
   showAssignee: boolean;
+  supplierDetails: React.ReactNode;
+  showDeliveryLocation: boolean;
   onUpdate: () => void;
 }) {
   const toast = useToast();
@@ -43,18 +65,11 @@ function CollectionCard({ task, canAct, showAssignee, onUpdate }: {
   const { order } = task;
   if (!order) return null;
 
-  const { supplier, items, paymentStatus, amountDue } = order;
-  const sector = supplier?.sectorInfo?.name || supplier?.sector;
-  const row = supplier?.rowInfo?.name || supplier?.row;
-  const place = [
-    supplier?.market?.name,
-    sector,
-    row && `Ряд ${row}`,
-    supplier?.container && `Контейнер ${supplier.container}`,
+  const { items, paymentStatus, amountDue } = order;
+  const orderDetails = [
+    showAssignee && task.collector?.name,
+    task.collectedAt && collectionTimeFormatter.format(new Date(task.collectedAt)),
   ].filter(Boolean).join(' · ');
-  const address = supplier?.address || order.deliveryLocation;
-  const phone = supplier?.phone?.replace(/[^+\d]/g, '');
-  const whatsapp = (supplier?.whatsapp || supplier?.phone)?.replace(/\D/g, '');
   const consignment = order.settlementType === 'consignment';
   const canPay = canAct && task.status !== 'pending' && order.canRecordPayment && amountDue > 0;
 
@@ -92,56 +107,40 @@ function CollectionCard({ task, canAct, showAssignee, onUpdate }: {
   };
 
   return (
-    <article className="min-w-0 rounded-card border border-border-subtle bg-brand-white">
-      <div className="space-y-3 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="break-words text-section-title text-brand-black">{supplier?.name || order.orderNumber}</h2>
-            <p className="mt-0.5 break-words text-caption text-text-muted">
-              {order.orderNumber}{showAssignee && task.collector ? ` · ${task.collector.name}` : ''}
-              {task.collectedAt ? ` · ${collectionTimeFormatter.format(new Date(task.collectedAt))}` : ''}
-            </p>
-          </div>
+    <details className="group min-w-0 rounded-card border border-border-subtle bg-brand-white">
+      <summary className="grid min-h-14 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_1rem] items-center gap-2 rounded-card px-3 py-2 hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-yellow sm:px-4 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">
+          <span className="block break-words text-body font-semibold text-brand-black">{order.orderNumber}</span>
+          <span className="flex flex-wrap items-baseline gap-x-2 text-caption text-text-muted">
+            <span>Позиций {items.length}</span>
+            <span className="min-w-0 break-words font-medium tabular-nums text-brand-black">{formatPriceKZT(amountDue)} к оплате</span>
+            {consignment && <span>Консигнация</span>}
+          </span>
+        </span>
+        <span className="justify-self-end">
           <Badge variant={task.status === 'completed' ? 'success' : task.status === 'in_progress' ? 'warning' : 'default'}>
             {statusLabels[task.status]}
           </Badge>
-        </div>
-        {(address || place) && (
+        </span>
+        <ChevronDown size={16} className="text-text-muted transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="space-y-3 border-t border-border-subtle p-4 sm:px-5">
+        {orderDetails && <p className="break-words text-caption text-text-muted">{orderDetails}</p>}
+        {supplierDetails}
+        {showDeliveryLocation && order.deliveryLocation && (
           <div className="flex items-start gap-2 text-body">
             <MapPin size={17} className="mt-0.5 shrink-0 text-text-muted" aria-hidden />
-            <div className="min-w-0 break-words">
-              {place && <p className="font-medium">{place}</p>}
-              {address && address !== place && <p className="text-text-muted">{address}</p>}
-            </div>
+            <p className="min-w-0 break-words text-text-muted">{order.deliveryLocation}</p>
           </div>
         )}
-        {(phone || whatsapp) && (
-          <div className={cn('grid gap-2', phone && whatsapp && 'grid-cols-2')}>
-            {phone && <a href={`tel:${phone}`} className={cn(contactStyles, 'border-info/20 bg-info-light text-info-dark hover:bg-info/15')}><Phone size={16} aria-hidden /> Позвонить</a>}
-            {whatsapp && (
-              <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer" className={cn(contactStyles, 'border-success/20 bg-success-light text-success-dark hover:bg-success/15')}>
-                <MessageCircle size={16} aria-hidden /> WhatsApp
-              </a>
-            )}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg bg-surface-inset px-3 py-2.5">
-          <div>
-            <p className="text-caption text-text-muted">{consignment ? 'К оплате при заборе' : 'Остаток к оплате'}</p>
-            <p className="text-lg font-semibold tabular-nums">{formatPriceKZT(amountDue)}</p>
-          </div>
-          <div className="text-caption sm:text-right">
-            <p className="font-medium">{consignment ? 'Консигнация' : 'При получении'}</p>
-            <p className="mt-0.5 text-text-muted">{paymentStatus}</p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-inset px-3 py-2 text-caption">
+          <span className="font-medium">{consignment ? 'Консигнация' : 'Оплата при получении'}</span>
+          <span className="text-text-muted">{paymentStatus}</span>
         </div>
         {task.notes && <p className="whitespace-pre-wrap break-words text-body text-text-muted">{task.notes}</p>}
       </div>
-      <details className="group border-t border-border-subtle">
-        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between bg-warning-light px-4 text-body font-medium text-warning-dark focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-yellow sm:px-5 [&::-webkit-details-marker]:hidden">
-          Товары · {items.length}
-          <ChevronDown size={17} className="text-text-muted group-open:rotate-180" aria-hidden />
-        </summary>
+      <div className="border-t border-border-subtle">
+        <h3 className="bg-warning-light px-4 py-2 text-body font-medium text-warning-dark sm:px-5">Товары · {items.length}</h3>
         <ul className="divide-y divide-border-subtle px-4 pb-2 sm:px-5">
           {items.map(({ id, product, productId, quantity, variation }) => (
             <li key={id} className="flex items-center gap-3 py-2">
@@ -157,7 +156,7 @@ function CollectionCard({ task, canAct, showAssignee, onUpdate }: {
             </li>
           ))}
         </ul>
-      </details>
+      </div>
       {canAct && task.status !== 'completed' && (
         <div className="space-y-3 border-t border-border-subtle p-4 sm:p-5">
           <div className="flex flex-col gap-2 min-[370px]:flex-row">
@@ -201,7 +200,78 @@ function CollectionCard({ task, canAct, showAssignee, onUpdate }: {
             loading={busy === 'pay'} onClick={() => void act('pay')}>Отметить оплату</Button>
         </div>
       )}
-    </article>
+    </details>
+  );
+}
+
+function CollectionSupplierGroup({ group, userId, showAssignee, onUpdate }: {
+  group: CollectionGroup;
+  userId: number | undefined;
+  showAssignee: boolean;
+  onUpdate: () => void;
+}) {
+  const { key, supplier, tasks } = group;
+  const row = supplier?.rowInfo?.name || supplier?.row;
+  const place = [
+    supplier?.market?.name,
+    supplier?.sectorInfo?.name || supplier?.sector,
+    row && `Ряд ${row}`,
+    supplier?.container && `Контейнер ${supplier.container}`,
+  ].filter(Boolean).join(' · ');
+  const firstDeliveryLocation = tasks[0].order?.deliveryLocation;
+  const sharedDeliveryLocation = firstDeliveryLocation
+    && tasks.every((task) => task.order?.deliveryLocation === firstDeliveryLocation)
+    ? firstDeliveryLocation
+    : null;
+  const address = supplier?.address || sharedDeliveryLocation;
+  const phone = supplier?.phone?.replace(/[^+\d]/g, '');
+  const whatsapp = (supplier?.whatsapp || supplier?.phone)?.replace(/\D/g, '');
+  const plural = orderPlural.select(tasks.length);
+  const orderLabel = plural === 'one' ? 'заявка' : plural === 'few' ? 'заявки' : 'заявок';
+  const headingId = `collection-${key}`;
+
+  const supplierDetails = <>
+    {(address || place) && (
+      <div className="flex items-start gap-2 text-body">
+        <MapPin size={17} className="mt-0.5 shrink-0 text-text-muted" aria-hidden />
+        <div className="min-w-0 break-words">
+          {place && <p className="font-medium">{place}</p>}
+          {address && address !== place && <p className="text-text-muted">{address}</p>}
+        </div>
+      </div>
+    )}
+    {(phone || whatsapp) && (
+      <div className={cn('grid gap-2 sm:max-w-sm', phone && whatsapp && 'grid-cols-2')}>
+        {phone && <a href={`tel:${phone}`} className={cn(contactStyles, 'border-info/20 bg-info-light text-info-dark hover:bg-info/15')}><Phone size={16} aria-hidden /> Позвонить</a>}
+        {whatsapp && (
+          <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer" className={cn(contactStyles, 'border-success/20 bg-success-light text-success-dark hover:bg-success/15')}>
+            <MessageCircle size={16} aria-hidden /> WhatsApp
+          </a>
+        )}
+      </div>
+    )}
+  </>;
+
+  return (
+    <section aria-labelledby={headingId} className="min-w-0 space-y-2 rounded-card border border-border-subtle bg-surface-inset p-3 sm:p-4">
+      <header className="flex flex-wrap items-center gap-2">
+        <h2 id={headingId} className="min-w-0 break-words text-section-title text-brand-black">{supplier?.name || 'Без поставщика'}</h2>
+        <Badge variant="default">{tasks.length} {orderLabel}</Badge>
+      </header>
+      <div className="space-y-2">
+        {tasks.map((task) => (
+          <CollectionCard
+            key={task.id}
+            task={task}
+            canAct={userId === task.assignedTo}
+            showAssignee={showAssignee}
+            supplierDetails={supplierDetails}
+            showDeliveryLocation={!address}
+            onUpdate={onUpdate}
+          />
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -210,14 +280,14 @@ export function CollectorTasks() {
   const [bucket, setBucket] = useState<CollectorTaskBucket>('active');
   const [selectedDay, setSelectedDay] = useState('');
   const [today, setToday] = useState(workday);
-  const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ key: string; data: CollectorTasksResponse }>();
   const [failedKey, setFailedKey] = useState('');
   const day = selectedDay || today;
-  const queryKey = `${day}-${bucket}-${page}`;
+  const queryKey = `${day}-${bucket}`;
   const data = result?.key === queryKey ? result.data : undefined;
   const stats = result?.key.startsWith(day) ? result.data.stats : undefined;
+  const groups = data ? groupBySupplier(data.tasks) : [];
   const failed = failedKey === queryKey;
   const refresh = () => setRevision((value) => value + 1);
 
@@ -229,12 +299,8 @@ export function CollectorTasks() {
       setToday(workday());
       pending = true;
       try {
-        const response = await collectorApi.getMyTasks({ day, bucket, page }, controller.signal);
+        const response = await collectorApi.getMyTasks({ day, bucket }, controller.signal);
         if (controller.signal.aborted) return;
-        if (response.pagination && page > Math.max(1, response.pagination.pages)) {
-          setPage(Math.max(1, response.pagination.pages));
-          return;
-        }
         setResult({ key: queryKey, data: response });
         setFailedKey('');
       } catch {
@@ -254,7 +320,7 @@ export function CollectorTasks() {
       document.removeEventListener('visibilitychange', refreshVisible);
       window.removeEventListener('focus', refreshVisible);
     };
-  }, [day, bucket, page, queryKey, revision]);
+  }, [day, bucket, queryKey, revision]);
 
   const tabs = [
     { value: 'active', label: 'Нужно забрать', count: stats ? stats.pending + stats.inProgress : undefined },
@@ -274,7 +340,6 @@ export function CollectorTasks() {
               onChange={(event) => {
                 const value = event.target.value;
                 setSelectedDay(value === today ? '' : value);
-                setPage(1);
               }}
               className="min-h-11 min-w-0 rounded-lg border border-border-subtle bg-brand-white px-2 text-base focus:border-brand-yellow focus:outline-none"
             />
@@ -290,7 +355,7 @@ export function CollectorTasks() {
               key={value}
               type="button"
               aria-pressed={bucket === value}
-              onClick={() => { setBucket(value); setPage(1); }}
+              onClick={() => setBucket(value)}
               className={cn(
                 'flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-brand-yellow sm:text-base',
                 bucket === value ? 'bg-brand-yellow text-brand-black' : 'text-text-muted hover:bg-surface-inset',
@@ -307,30 +372,21 @@ export function CollectorTasks() {
           </p>
         )}
         {!data && !failed && <div className="flex justify-center py-12"><Spinner color="brand" /></div>}
-        {data?.tasks.length === 0 && (
+        {data && groups.length === 0 && (
           <EmptyState icon={ClipboardList} title={bucket === 'active' ? 'Нет заявок к забору' : 'За эту дату ничего не забрали'} />
         )}
-        {data && data.tasks.length > 0 && (
-          <div className="grid items-start gap-3 lg:grid-cols-2">
-            {data.tasks.map((task) => (
-              <CollectionCard
-                key={task.id}
-                task={task}
-                canAct={user?.id === task.assignedTo}
+        {groups.length > 0 && (
+          <div className="space-y-3">
+            {groups.map((group) => (
+              <CollectionSupplierGroup
+                key={group.key}
+                group={group}
+                userId={user?.id}
                 showAssignee={user?.role !== 'collector'}
                 onUpdate={refresh}
               />
             ))}
           </div>
-        )}
-        {data?.pagination && data.pagination.pages > 1 && (
-          <Pagination
-            currentPage={page}
-            totalPages={data.pagination.pages}
-            totalItems={data.pagination.total}
-            itemsPerPage={data.pagination.limit}
-            onPageChange={setPage}
-          />
         )}
       </section>
     </Layout>

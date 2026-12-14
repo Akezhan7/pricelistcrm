@@ -2,7 +2,7 @@ const sequelize = require('../config/database');
 const { Op } = require('sequelize');
 const { assertOrderSupplierApproval } = require('../services/supplierOrderApprovalService');
 const { assertOrderHasSupplier } = require('../services/orderSupplierPolicyService');
-const { assertOrderWorkflowOpen } = require('../services/orderStatusPolicyService');
+const { assertOrderWorkflowOpen, DEBT_STATUSES } = require('../services/orderStatusPolicyService');
 const { currentWorkday, workdayFilters, orderAmountDue, canRecordCollectionPayment } = require('../services/collectorWorkdayService');
 const {
   CollectorTask, Order, OrderItem, OrderStatusHistory, Product, ProductVariation,
@@ -61,13 +61,14 @@ function toCollectionTask(task) {
 const getMyTasks = async (req, res) => {
   try {
     const today = currentWorkday();
-    const { day = today, bucket, status, page = 1, limit = 20 } = req.query;
+    const { day = today, bucket, status, all, page = 1, limit = 20 } = req.query;
     const { withinDay, activeWindow } = workdayFilters(day, today);
     const scope = taskScope(req.user);
     const active = {
       ...scope,
       status: { [Op.in]: ['pending', 'in_progress'] },
       createdAt: activeWindow,
+      '$order.status$': { [Op.notIn]: DEBT_STATUSES },
     };
     const completed = {
       ...scope,
@@ -83,17 +84,24 @@ const getMyTasks = async (req, res) => {
       where = { [Op.or]: [active, completed] };
     }
 
+    const taskQuery = {
+      where,
+      include: taskIncludes,
+      order: where === completed
+        ? [['collectedAt', 'DESC'], ['id', 'DESC']]
+        : [['createdAt', 'ASC'], ['id', 'ASC']],
+    };
+    const tasks = all === 'true'
+      ? CollectorTask.findAll(taskQuery).then((rows) => ({ rows }))
+      : CollectorTask.findAndCountAll({
+          ...taskQuery,
+          distinct: true,
+          limit: Number(limit),
+          offset: (page - 1) * limit,
+        });
+
     const [{ count, rows }, pending, inProgress, completedCount] = await Promise.all([
-      CollectorTask.findAndCountAll({
-        where,
-        include: taskIncludes,
-        distinct: true,
-        limit: Number(limit),
-        offset: (page - 1) * limit,
-        order: where === completed
-          ? [['collectedAt', 'DESC'], ['id', 'DESC']]
-          : [['createdAt', 'ASC'], ['id', 'ASC']],
-      }),
+      tasks,
       CollectorTask.count({ where: { ...active, status: 'pending' }, include: [collectionOrder] }),
       CollectorTask.count({ where: { ...active, status: 'in_progress' }, include: [collectionOrder] }),
       CollectorTask.count({ where: completed, include: [collectionOrder] }),
@@ -102,7 +110,9 @@ const getMyTasks = async (req, res) => {
       success: true,
       data: {
         tasks: rows.map(toCollectionTask),
-        pagination: { total: count, page: Number(page), pages: Math.ceil(count / limit), limit: Number(limit) },
+        ...(count !== undefined && {
+          pagination: { total: count, page: Number(page), pages: Math.ceil(count / limit), limit: Number(limit) },
+        }),
         stats: { pending, inProgress, completed: completedCount },
       },
     });

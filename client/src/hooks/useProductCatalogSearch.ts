@@ -5,6 +5,7 @@ import type { Product } from '../types';
 type ProductCatalogSearchOptions = {
   enabled: boolean;
   search: string;
+  categoryIds?: number[];
   limit?: number;
   debounceMs?: number;
 };
@@ -12,6 +13,7 @@ type ProductCatalogSearchOptions = {
 export function useProductCatalogSearch({
   enabled,
   search,
+  categoryIds,
   limit = 30,
   debounceMs = 300,
 }: ProductCatalogSearchOptions) {
@@ -33,6 +35,7 @@ export function useProductCatalogSearch({
       const result = await productsApi.getProductsPage({
         isActive: true,
         search: normalizedSearch || undefined,
+        ...(categoryIds?.length && { categoryIds }),
         page: nextPage,
         limit,
       });
@@ -56,7 +59,7 @@ export function useProductCatalogSearch({
         setLoadingMore(false);
       }
     }
-  }, [limit, normalizedSearch]);
+  }, [categoryIds, limit, normalizedSearch]);
 
   useEffect(() => {
     if (!enabled) {

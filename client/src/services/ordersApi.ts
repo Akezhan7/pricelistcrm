@@ -6,6 +6,7 @@ import type {
   CreateOrderDto,
   UpdateOrderDto,
   ChangeOrderStatusDto,
+  AssignCollectorDto,
   OrderStatusOptions,
   OrderFilters,
   OrderSettlementHistory,
@@ -283,10 +284,7 @@ class OrdersApi {
     return response.data.data;
   }
 
-  async assignCollector(id: number, data: {
-    collectorId: number;
-    notes?: string;
-  }): Promise<{
+  async assignCollector(id: number, data: AssignCollectorDto): Promise<{
     order: Order;
     task: any;
   }> {

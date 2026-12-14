@@ -52,6 +52,7 @@ router.get(
   isWorkday(query('day').optional()),
   query('bucket').optional().isIn(['active', 'completed']),
   query('status').optional().isIn(['pending', 'in_progress', 'completed']),
+  query('all').optional().isIn(['true']),
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
   validate,

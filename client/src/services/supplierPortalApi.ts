@@ -1,6 +1,6 @@
 import axios from 'axios';
 import type { ApiResponse } from '../types';
-import type { SupplierPortalAccount, SupplierRequest, SupplierRequestStatus, SupplierResponseItem } from '../types/supplierPortal';
+import type { SupplierPortalAccount, SupplierRequest, SupplierRequestStatus, SupplierResponseItem, SupplierResponsePhotos } from '../types/supplierPortal';
 
 export const supplierPortalHttp = axios.create({ baseURL: `${process.env.REACT_APP_API_URL || '/api'}/supplier-portal`, timeout: 15000 });
 supplierPortalHttp.interceptors.request.use((config) => {
@@ -30,6 +30,17 @@ const supplierPortalApi = {
     pagination: { page: number; pages: number; total: number };
   }>(supplierPortalHttp.get('/orders', { params: { page, status: status || undefined } })),
   details: (orderId: number) => data<{ requests: SupplierRequest[] }>(supplierPortalHttp.get(`/orders/${orderId}`)),
-  respond: (orderId: number, requestId: number, items: SupplierResponseItem[]) => data<SupplierRequest>(supplierPortalHttp.post(`/orders/${orderId}/responses`, { requestId, items })),
+  respond: (orderId: number, requestId: number, items: SupplierResponseItem[], photos?: SupplierResponsePhotos) => {
+    const url = `/orders/${orderId}/responses`;
+    const attachments = items.flatMap(({ availability, orderItemId }) => {
+      const photo = photos?.[orderItemId];
+      return availability === 'replacement' && photo ? [{ orderItemId, photo }] : [];
+    });
+    if (!attachments.length) return data<SupplierRequest>(supplierPortalHttp.post(url, { requestId, items }));
+    const form = new FormData();
+    form.append('payload', JSON.stringify({ requestId, items, photoItemIds: attachments.map(({ orderItemId }) => orderItemId) }));
+    attachments.forEach(({ photo }) => form.append('photos', photo));
+    return data<SupplierRequest>(supplierPortalHttp.post(url, form));
+  },
 };
 export default supplierPortalApi;

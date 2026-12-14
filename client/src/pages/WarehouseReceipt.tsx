@@ -4,7 +4,7 @@ import { Layout } from '../components/Layout';
 import { Pagination } from '../components/Pagination';
 import warehouseApi from '../services/warehouseApi';
 import ordersApi from '../services/ordersApi';
-import { Order } from '../types';
+import type { Order, ReceiveOrderDto } from '../types';
 import { Package, CheckCircle, AlertTriangle, Edit3, ArrowLeft, ChevronRight } from 'lucide-react';
 import {
   Alert,
@@ -17,6 +17,7 @@ import {
   EmptyState,
   Input,
   PageHeader,
+  Select,
   Spinner,
   Table,
   TableBody,
@@ -37,6 +38,7 @@ interface ReceiptItem {
   productName: string;
   expectedQuantity: number;
   receivedQuantity: number;
+  unitPriceCents: number;
   notes: string;
 }
 
@@ -47,6 +49,7 @@ const buildReceiptItems = (order: Order): ReceiptItem[] =>
     productName: `${item.product?.internalName || item.product?.name || 'Неизвестный товар'}${item.variation ? ` · ${item.variation.name}: ${item.variation.value}${item.variation.sku ? ` · ${item.variation.sku}` : ''}` : ''}`,
     expectedQuantity: item.quantity,
     receivedQuantity: item.quantity,
+    unitPriceCents: Math.round(Number(item.priceAtPurchase) * 100),
     notes: '',
   })) || [];
 
@@ -54,6 +57,9 @@ const getErrorMessage = (error: unknown, fallback: string) =>
   (error as { response?: { data?: { message?: string } } })?.response?.data?.message
   || (error as Error)?.message
   || fallback;
+
+const paymentMethods = ['Наличные', 'Перевод', 'Карта', 'Другое'] as const;
+type ReceiptPaymentMethod = typeof paymentMethods[number];
 
 export const WarehouseReceipt: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -66,6 +72,9 @@ export const WarehouseReceipt: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [receiptItems, setReceiptItems] = useState<ReceiptItem[]>([]);
   const [generalNotes, setGeneralNotes] = useState('');
+  const [paymentChoice, setPaymentChoice] = useState<'' | 'none' | 'paid'>('');
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod | ''>('');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [pagination, setPagination] = useState({
@@ -74,6 +83,10 @@ export const WarehouseReceipt: React.FC = () => {
     pages: 1,
     limit: 20,
   });
+  const asksForPayment = selectedOrder?.type === 'purchase';
+  const paidCents = Math.round(Number(selectedOrder?.paidAmount ?? 0) * 100);
+  const receivedTotalCents = receiptItems.reduce((sum, item) => sum + item.receivedQuantity * item.unitPriceCents, 0);
+  const remainingCents = Math.max(0, receivedTotalCents - paidCents);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -96,9 +109,7 @@ export const WarehouseReceipt: React.FC = () => {
         requestedOrderHandledRef.current = true;
         const requestedOrder = data.orders.find((order) => order.id === requestedOrderId)
           || await ordersApi.getOrderById(requestedOrderId);
-        setSelectedOrder(requestedOrder);
-        setReceiptItems(buildReceiptItems(requestedOrder));
-        setGeneralNotes('');
+        selectOrder(requestedOrder);
       }
     } catch (error) {
       console.error('Ошибка загрузки заявок:', error);
@@ -117,6 +128,9 @@ export const WarehouseReceipt: React.FC = () => {
     setSelectedOrder(order);
     setReceiptItems(buildReceiptItems(order));
     setGeneralNotes('');
+    setPaymentChoice('');
+    setPaymentAmount('');
+    setPaymentMethod('');
   };
 
   const updateReceivedQuantity = (orderItemId: number, value: string) => {
@@ -170,7 +184,33 @@ export const WarehouseReceipt: React.FC = () => {
   };
 
   const submitReceipt = async (type: 'full' | 'partial') => {
-    if (!selectedOrder) return;
+    if (!selectedOrder || submitting) return;
+
+    let payment: ReceiveOrderDto['payment'];
+    if (asksForPayment) {
+      if (paymentChoice === '') {
+        toast.warning('Укажите, была ли дополнительная оплата');
+        return;
+      }
+      payment = null;
+      if (paymentChoice === 'paid') {
+        const amount = paymentAmount.trim().replace(',', '.');
+        const amountCents = Math.round(Number(amount) * 100);
+        if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || amountCents < 1 || amountCents > remainingCents) {
+          toast.warning('Введите сумму оплаты от 0,01 ₸ в пределах остатка по принятому товару');
+          return;
+        }
+        if (!paymentMethod) {
+          toast.warning('Выберите способ оплаты');
+          return;
+        }
+        payment = {
+          amount: (amountCents / 100).toFixed(2),
+          method: paymentMethod,
+          expectedPaidAmount: (paidCents / 100).toFixed(2),
+        };
+      }
+    }
 
     try {
       setSubmitting(true);
@@ -187,6 +227,7 @@ export const WarehouseReceipt: React.FC = () => {
         receiptType: type,
         items,
         notes: generalNotes,
+        payment,
       });
 
       toast.success('Приёмка завершена успешно');
@@ -196,6 +237,13 @@ export const WarehouseReceipt: React.FC = () => {
       loadPendingOrders();
     } catch (error) {
       console.error('Ошибка приёмки:', error);
+      const response = (error as { response?: { data?: { code?: string; paidAmount?: string | number } } }).response?.data;
+      if (response?.code === 'RECEIPT_PAYMENT_CHANGED' && response.paidAmount != null) {
+        const updatedPaidAmount = Number(response.paidAmount);
+        setSelectedOrder((current) => current?.id === selectedOrder.id ? { ...current, paidAmount: updatedPaidAmount } : current);
+        setPaymentChoice('');
+        setPaymentAmount('');
+      }
       toast.error(getErrorMessage(error, 'Не удалось провести приёмку'));
     } finally {
       setSubmitting(false);
@@ -471,6 +519,39 @@ export const WarehouseReceipt: React.FC = () => {
                 />
               </CardBody>
             </Card>
+
+            {asksForPayment && (
+              <Card>
+                <CardBody>
+                  <fieldset disabled={submitting} className="space-y-3">
+                    <legend className="mb-2 text-body-medium text-brand-black">Была дополнительная оплата?</legend>
+                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-body">
+                      <span>Уже учтено {formatPriceKZT(paidCents / 100)}</span>
+                      <span>Остаток по принятому товару {formatPriceKZT(remainingCents / 100)}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-x-6 gap-y-1">
+                      <label className="flex min-h-11 items-center gap-2">
+                        <input type="radio" name="receipt-payment" checked={paymentChoice === 'none'} onChange={() => setPaymentChoice('none')} />
+                        Нет
+                      </label>
+                      <label className="flex min-h-11 items-center gap-2">
+                        <input type="radio" name="receipt-payment" checked={paymentChoice === 'paid'} disabled={remainingCents === 0 && paymentChoice !== 'paid'} onChange={() => setPaymentChoice('paid')} />
+                        Да, была оплата
+                      </label>
+                    </div>
+                    {paymentChoice === 'paid' && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Input label="Фактическая сумма оплаты, ₸" inputMode="decimal" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} />
+                        <Select label="Способ оплаты" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as ReceiptPaymentMethod | '')}>
+                          <option value="">Выберите способ</option>
+                          {paymentMethods.map((method) => <option key={method} value={method}>{method}</option>)}
+                        </Select>
+                      </div>
+                    )}
+                  </fieldset>
+                </CardBody>
+              </Card>
+            )}
 
             <Alert variant="info" className="hidden md:block">
               <strong>Совет:</strong> Используйте «Принять полностью», если все количества совпадают.

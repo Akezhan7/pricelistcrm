@@ -84,7 +84,15 @@ function buildProductSupplierFilter(supplierStatus) {
   return { '$suppliers.id$': { [Op.is]: null } };
 }
 
-function buildProductCategoryFilter(categoryId) {
+function buildProductCategoryFilter(categoryId, categoryIds) {
+  if (categoryIds !== undefined) {
+    if (typeof categoryIds !== 'string' || !/^[1-9]\d*(?:,[1-9]\d*)*$/.test(categoryIds)) {
+      throw new Error('invalid category ids');
+    }
+    const ids = categoryIds.split(',').map(Number);
+    if (ids.length > 100 || ids.some((id) => id > 2147483647)) throw new Error('invalid category ids');
+    return { categoryId: { [Op.in]: ids } };
+  }
   if (categoryId === undefined || categoryId === null || categoryId === '') {
     return {};
   }

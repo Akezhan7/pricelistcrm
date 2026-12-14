@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Input, Select, Spinner, Textarea } from './ui';
+import { SupplierReplacementPhoto } from './SupplierReplacementPhoto';
 import { useAuth } from '../context/AuthContext';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { toast } from '../context/ToastContext';
@@ -330,6 +331,7 @@ export const SupplierOrderApprovalPanel: React.FC<{
               </div>
             </dl>
             {proposed.replacementDescription && <p className="break-words text-body-medium text-warning-dark">{proposed.replacementDescription}</p>}
+            <SupplierReplacementPhoto path={proposed.replacementPhoto?.url} />
             {proposed.comment && <p className="whitespace-pre-wrap text-body text-text-muted">{proposed.comment}</p>}
             {request.status === 'manual_review' && (() => {
               const agreed = request.acceptedSnapshot?.items.find((row) => row.id === item.orderItemId);
@@ -423,6 +425,7 @@ export const SupplierOrderApprovalPanel: React.FC<{
             return <div className="mt-3 space-y-1" key={item.orderItemId}>
               <p>{item.name}{item.variationValue ? ` · ${item.variationName}: ${item.variationValue}` : ''} · {item.variationSku || item.article}: {item.quantity} × {item.unitPrice}</p>
               {proposed && <p>Ответ: {proposed.availability === 'unavailable' ? 'нет в наличии' : `${proposed.quantity} × ${proposed.unitPrice}`}{proposed.replacementDescription ? ` · ${proposed.replacementDescription}` : ''}{proposed.comment ? ` · ${proposed.comment}` : ''}</p>}
+              <SupplierReplacementPhoto path={proposed?.replacementPhoto?.url} />
               {accepted && <p>Принято: {accepted.name}{accepted.variationValue ? ` · ${accepted.variationName}: ${accepted.variationValue}` : ''} · {accepted.variationSku || accepted.article} · {accepted.quantity} × {accepted.priceAtPurchase}</p>}
             </div>;
           })}

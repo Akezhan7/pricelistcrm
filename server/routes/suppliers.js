@@ -16,10 +16,15 @@ const {
 const router = express.Router();
 const portalController = require('../controllers/supplierPortalController');
 const supplierApproval = require('../controllers/supplierOrderApprovalController');
+const priceRequests = require('../controllers/supplierPriceRequestsController');
 
 router.get('/:id/portal-account', auth, requireRole('admin'), portalController.getAccount);
 router.put('/:id/portal-account', auth, requireRole('admin'), portalController.saveAccount);
 router.get('/:id/approval-stats', auth, requireRole('admin', 'purchase_manager'), supplierApproval.processingStats);
+router.get('/:id/price-requests', auth, requireRole('admin', 'purchase_manager'), priceRequests.listForStaff);
+router.post('/:id/price-requests', auth, requireRole('admin', 'purchase_manager'), priceRequests.create);
+router.get('/:id/price-requests/:requestId', auth, requireRole('admin', 'purchase_manager'), priceRequests.detailForStaff);
+router.post('/:id/price-requests/:requestId/approve', auth, requireRole('admin', 'purchase_manager'), priceRequests.approve);
 
 // Валидаторы
 const supplierValidation = [

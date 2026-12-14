@@ -323,6 +323,9 @@ export const SupplierDetailsPage: React.FC = () => {
         </div>
 
         {/* Two-column: catalog + sidebar */}
+        {canEdit && <div>
+          <Button variant="outline" leftIcon={FileText} onClick={() => navigate(`/suppliers/${supplier.id}/price-requests`)}>Запросы цен</Button>
+        </div>}
         <div className="flex flex-col lg:flex-row gap-5 flex-1 min-h-0">
           {/* Main — catalog */}
           <div className="flex-1 min-w-0 min-h-0 flex flex-col order-2 lg:order-1">

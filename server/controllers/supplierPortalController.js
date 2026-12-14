@@ -2,12 +2,16 @@ const { Op } = require('sequelize');
 const { sequelize, Supplier, SupplierPortalAccount, SupplierOrderRequest, Product } = require('../models');
 const { authenticateSupplier, authenticateSupplierLink, savePortalAccount, publicAccount, getSupplierAccessUrl, portalError } = require('../services/supplierPortalService');
 const { submitSupplierResponse } = require('../services/supplierOrderApprovalService');
+const { readSupplierResponseWithPhotos, discardUnattachedSupplierPhotos } = require('../middleware/supplierResponsePhotos');
 
 function handle(action) {
   return async (req, res) => {
     try {
       for (const value of Object.values(req.params)) {
-        if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) > 2147483647) throw portalError(400, 'Некорректный идентификатор');
+        if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) > 2147483647) {
+          discardUnattachedSupplierPhotos(req.files);
+          throw portalError(400, 'Некорректный идентификатор');
+        }
       }
       res.json({ success: true, data: await action(req) });
     }
@@ -85,12 +89,18 @@ const orderDetails = handle(async (req) => {
   return { requests: await publicRequests(requests) };
 });
 const submitResponse = handle(async (req) => {
-  if (!Number.isInteger(req.body?.requestId) || req.body.requestId < 1) throw portalError(400, 'Некорректный номер запроса');
-  const request = await submitSupplierResponse({
-  orderId: Number(req.params.orderId), requestId: req.body.requestId, items: req.body.items,
-  supplierAccountId: req.supplierSession.supplierAccountId, supplierId: req.supplierSession.supplierId,
-  });
-  return (await publicRequests([request]))[0];
+  let request;
+  try {
+    const { payload, photos } = await readSupplierResponseWithPhotos(req);
+    if (!Number.isInteger(payload?.requestId) || payload.requestId < 1) throw portalError(400, 'Некорректный номер запроса');
+    request = await submitSupplierResponse({
+      orderId: Number(req.params.orderId), requestId: payload.requestId, items: payload.items, photos,
+      supplierAccountId: req.supplierSession.supplierAccountId, supplierId: req.supplierSession.supplierId,
+    });
+    return (await publicRequests([request]))[0];
+  } finally {
+    discardUnattachedSupplierPhotos(req.files, request?.responseSnapshot);
+  }
 });
 
 module.exports = { handle, login, loginWithLink, me, getAccount, saveAccount, listOrders, orderDetails, submitResponse };

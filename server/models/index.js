@@ -41,6 +41,7 @@ const ProcurementList = require('./ProcurementList');
 const ProcurementListItem = require('./ProcurementListItem');
 const SupplierPortalAccount = require('./SupplierPortalAccount');
 const SupplierOrderRequest = require('./SupplierOrderRequest');
+const SupplierPriceRequest = require('./SupplierPriceRequest');
 const SupplierResponseNotification = require('./SupplierResponseNotification');
 const SupplierSearchTask = require('./SupplierSearchTask');
 const CollectorCashMovement = require('./CollectorCashMovement');
@@ -91,6 +92,7 @@ module.exports = {
   ProcurementListItem,
   SupplierPortalAccount,
   SupplierOrderRequest,
+  SupplierPriceRequest,
   SupplierResponseNotification,
   SupplierSearchTask,
   CollectorCashMovement,

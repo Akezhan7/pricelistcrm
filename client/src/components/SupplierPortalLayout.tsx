@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { ArrowUpRight, ChevronRight, FileText, HelpCircle, LogOut, UserRound } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, FileText, HelpCircle, ListChecks, LogOut, UserRound } from 'lucide-react';
 import { useSupplierPortalAuth } from '../context/SupplierPortalAuthContext';
 import { Button, Modal, Spinner } from './ui';
 import { cn } from '../utils/cn';
 
 const navigation = [
   { path: '/supplier/orders', label: 'Заявки', icon: FileText },
+  { path: '/supplier/price-requests', label: 'Запросы цен', icon: ListChecks },
   { path: '/supplier/help', label: 'Помощь', icon: HelpCircle },
 ];
 
@@ -56,7 +57,7 @@ export const SupplierPortalLayout: React.FC<{ children: React.ReactNode }> = ({ 
       </div></header>
       <main id="supplier-content" className={cn('mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:space-y-6 sm:px-6 sm:py-6 lg:px-8 lg:py-8', !isOrderDetails && 'max-md:pb-[calc(6rem+env(safe-area-inset-bottom))]')}>{children}</main>
     </div>
-    {!isOrderDetails && <nav aria-label="Мобильная навигация поставщика" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 border-t border-border-subtle bg-brand-white pb-[env(safe-area-inset-bottom)] md:hidden">
+    {!isOrderDetails && <nav aria-label="Мобильная навигация поставщика" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-border-subtle bg-brand-white pb-[env(safe-area-inset-bottom)] md:hidden">
       {navigation.map(({ path, label, icon: Icon }) => <a key={path} href={path} aria-current={activeItem?.path === path ? 'page' : undefined} className={cn('relative flex min-h-[4rem] flex-col items-center justify-center gap-1 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-yellow', activeItem?.path === path ? 'bg-brand-yellow/10 text-brand-black' : 'text-text-muted')}><Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden />{label}</a>)}
     </nav>}
     <Modal isOpen={profileOpen} onClose={() => setProfileOpen(false)} title="Профиль поставщика" size="sm"><div className="space-y-5"><div className="rounded-xl bg-surface-page p-4"><p className="text-caption text-text-muted">Поставщик</p><p className="mt-1 break-words text-section-title">{account.supplierName}</p></div><p className="text-body leading-relaxed text-text-muted">Для изменения данных обратитесь к вашему закупщику.</p><Button variant="outline" leftIcon={LogOut} fullWidth onClick={logout}>Выйти из кабинета</Button></div></Modal>

@@ -49,6 +49,7 @@ const {
   DEBT_STATUSES,
   getAvailableStatusTransitions,
   assertStatusTransitionAllowed,
+  assertExpectedOrderStatus,
   canReceiveAtWarehouse,
   assertOrderWorkflowOpen,
 } = require('../services/orderStatusPolicyService');
@@ -1029,7 +1030,7 @@ exports.changeOrderStatus = async (req, res) => {
 
   try {
     const { id } = req.params;
-    const { status, comment } = req.body;
+    const { status, comment, expectedStatus } = req.body;
 
     if (!ORDER_STATUSES.includes(status)) {
       await transaction.rollback();
@@ -1067,6 +1068,7 @@ exports.changeOrderStatus = async (req, res) => {
     }
 
     const currentStatus = order.status;
+    assertExpectedOrderStatus(currentStatus, expectedStatus);
 
     // Если статус не меняется
     if (currentStatus === status) {
@@ -1135,6 +1137,7 @@ exports.changeOrderStatus = async (req, res) => {
     res.status(error.statusCode || 500).json({
       success: false,
       message: error.statusCode ? error.message : 'Ошибка изменения статуса',
+      code: error.code,
       error: error.message
     });
   }
@@ -1285,15 +1288,15 @@ exports.changeSettlementType = async (req, res) => {
  * PATCH /api/orders/:id/payment
  * Доступ: admin, purchase_manager, accountant
  */
-exports.recordOrderCashPayment = async function recordOrderCashPayment({
-  order, paymentAmount, newPaidAmount, actorId, comment, receiptUrl = null, collectorTaskId = null, transaction,
+exports.recordOrderPayment = async function recordOrderPayment({
+  order, paymentAmount, newPaidAmount, actorId, comment, paymentMethod = 'Наличные', receiptUrl = null, collectorTaskId = null, transaction,
 }) {
   const now = new Date();
   const payment = await Payment.create({
     supplierId: order.supplierId,
     amount: paymentAmount.toFixed(2),
     paymentDate: now,
-    paymentMethod: 'Наличные',
+    paymentMethod,
     comment: comment || `Оплата по заявке ${order.orderNumber}`,
     createdBy: actorId,
     relatedOrderIds: [order.id],
@@ -1405,7 +1408,7 @@ exports.updatePayment = async (req, res) => {
     }
 
     const oldPaymentStatus = order.paymentStatus;
-    const payment = await exports.recordOrderCashPayment({
+    const payment = await exports.recordOrderPayment({
       order, paymentAmount, newPaidAmount, actorId: req.user.id, comment,
       receiptUrl: req.file ? `/uploads/${req.file.filename}` : null, transaction,
     });
@@ -2083,7 +2086,7 @@ exports.partialConfirmOrder = async (req, res) => {
 exports.assignCollector = async (req, res) => {
   try {
     const { id } = req.params;
-    const { collectorId, notes } = req.body;
+    const { collectorId, notes, expectedStatus } = req.body;
 
     if (!collectorId) {
       return res.status(400).json({
@@ -2136,6 +2139,12 @@ exports.assignCollector = async (req, res) => {
 
     try {
       await lockAndCheckOrder(order, transaction, 'advance');
+      assertExpectedOrderStatus(order.status, expectedStatus);
+
+      assertOrderWorkflowOpen(order);
+      if (DEBT_STATUSES.includes(order.status)) {
+        throw Object.assign(new Error('Заявка уже принята на складе'), { statusCode: 409 });
+      }
 
       // Создаём задание для сборщика
       const task = await CollectorTask.create(
@@ -2196,6 +2205,7 @@ exports.assignCollector = async (req, res) => {
     res.status(error.statusCode || 500).json({
       success: false,
       message: error.statusCode ? error.message : 'Ошибка назначения сборщика',
+      code: error.code,
       error: error.message,
     });
   }

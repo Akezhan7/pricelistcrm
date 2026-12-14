@@ -24,6 +24,13 @@ router.post(
   body('items.*.receivedQuantity').notEmpty().isInt({ min: 0 }),
   body('items.*.notes').optional().isString().trim(),
   body('notes').optional().isString().trim(),
+  body('payment').optional({ nullable: true }).isObject({ strict: true }),
+  body('payment.amount').if((_, { req }) => req.body.payment != null)
+    .isDecimal({ decimal_digits: '1,2' }).bail().isFloat({ min: 0.01, max: 9999999999.99 }),
+  body('payment.expectedPaidAmount').if((_, { req }) => req.body.payment != null)
+    .isDecimal({ decimal_digits: '1,2' }).bail().isFloat({ min: 0, max: 9999999999.99 }),
+  body('payment.method').if((_, { req }) => req.body.payment != null)
+    .isIn(['Наличные', 'Перевод', 'Карта', 'Другое']),
   warehouseController.receiveOrder
 );
 
