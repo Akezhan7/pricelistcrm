@@ -6,7 +6,16 @@ const cashUrl = '/collector/cash';
 
 export type CollectorCashMovementType = 'issue' | 'return';
 export type CollectorCashSummaryData = {
-  totals: { purchases: number; plannedCash: number; issued: number; paid: number; returned: number; balance: number };
+  totals: {
+    purchases: number;
+    plannedCash: number;
+    remainingAtPickup: number;
+    consignmentOutstanding: number;
+    issued: number;
+    paid: number;
+    returned: number;
+    balance: number;
+  };
   collectors: Array<{ id: number; name: string }>;
   movements: Array<{ id: number; collectorId: number; amount: string; type: CollectorCashMovementType; createdAt: string }>;
 };

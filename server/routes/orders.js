@@ -6,6 +6,7 @@ const checkRole = require('../middleware/checkRole');
 const orderController = require('../controllers/orderController');
 const supplierApproval = require('../controllers/supplierOrderApprovalController');
 const { ORDER_STATUSES } = require('../services/orderStatusPolicyService');
+const { PROCUREMENT_QUEUES } = require('../services/procurementOverviewService');
 const { removeUploadedFile, uploadReceiptFile } = require('../middleware/upload');
 
 const requireOrderAccess = (req, res, next) => {
@@ -50,6 +51,7 @@ router.get('/',
   query('type').optional().isIn(['purchase', 'return']),
   query('dateFrom').optional().isISO8601(),
   query('dateTo').optional().isISO8601(),
+  query('queue').optional().isIn(PROCUREMENT_QUEUES),
   handleValidationErrors,
   orderController.getOrders
 );

@@ -54,12 +54,12 @@ export interface OrderDraftModalFields {
 }
 
 export function normalizeAppPath(path: string): string {
-  return path === '/dashboard' ? '/' : path;
+  return path === '/' || path === '/dashboard' ? '/procurement-selection' : path;
 }
 
 export function inferDraftOrigin(returnPath: string): DraftOrigin {
   const path = normalizeAppPath(returnPath);
-  if (path === '/' || path.startsWith('/suppliers')) {
+  if (path === '/procurement-selection' || path.startsWith('/suppliers')) {
     return 'supplier-panel';
   }
   return 'modal';
@@ -68,7 +68,7 @@ export function inferDraftOrigin(returnPath: string): DraftOrigin {
 /** Черновик с панели поставщика: пользователь уже на странице подбора */
 export function isDraftResumeLocation(draft: OrderDraft, pathname: string): boolean {
   if (draft.origin === 'modal') return false;
-  return normalizeAppPath(pathname) === normalizeAppPath(draft.returnPath);
+  return pathname === normalizeAppPath(draft.returnPath);
 }
 
 export function productToStored(product: Product): StoredDraftProduct {

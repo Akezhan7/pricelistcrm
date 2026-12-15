@@ -71,9 +71,13 @@ function CashMovementForm({ collectorId, day, type, onSaved, onCancel }: {
   );
 }
 
-export function CollectorCashSummary({ day, refreshKey }: { day: string; refreshKey: number }) {
+export function CollectorCashSummary({ day, refreshKey, defaultExpanded = false }: {
+  day: string;
+  refreshKey: number;
+  defaultExpanded?: boolean;
+}) {
   const toast = useToast();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [collectorId, setCollectorId] = useState('');
   const [action, setAction] = useState<CollectorCashMovementType>();
   const [revision, setRevision] = useState(0);

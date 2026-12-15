@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { isAxiosError } from 'axios';
 import { Banknote, Check, ChevronDown, ClipboardList, MapPin, MessageCircle, Phone, RefreshCw } from 'lucide-react';
 import { Layout } from '../components/Layout';
@@ -13,19 +14,12 @@ import collectorApi from '../services/collectorApi';
 import type { CollectorTask, CollectorTaskBucket, CollectorTasksResponse } from '../types';
 import { cn } from '../utils/cn';
 import { formatPriceKZT } from '../utils/format';
+import { currentWorkday } from '../utils/collectorWorkday';
 
-const workdayFormatter = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Qyzylorda', year: 'numeric', month: '2-digit', day: '2-digit',
-});
 const collectionTimeFormatter = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Asia/Qyzylorda', hour: '2-digit', minute: '2-digit',
 });
 const orderPlural = new Intl.PluralRules('ru-RU');
-
-function workday() {
-  const parts = Object.fromEntries(workdayFormatter.formatToParts(new Date()).map(({ type, value }) => [type, value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
 
 const statusLabels = { pending: 'К забору', in_progress: 'В работе', completed: 'Забрано' } as const;
 const contactStyles = 'flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border-subtle px-2 text-body font-medium hover:bg-surface-inset focus-visible:ring-2 focus-visible:ring-brand-yellow';
@@ -277,9 +271,10 @@ function CollectionSupplierGroup({ group, userId, showAssignee, onUpdate }: {
 
 export function CollectorTasks() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [bucket, setBucket] = useState<CollectorTaskBucket>('active');
   const [selectedDay, setSelectedDay] = useState('');
-  const [today, setToday] = useState(workday);
+  const [today, setToday] = useState(currentWorkday);
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ key: string; data: CollectorTasksResponse }>();
   const [failedKey, setFailedKey] = useState('');
@@ -296,7 +291,7 @@ export function CollectorTasks() {
     let pending = false;
     const load = async () => {
       if (pending || document.visibilityState === 'hidden') return;
-      setToday(workday());
+      setToday(currentWorkday());
       pending = true;
       try {
         const response = await collectorApi.getMyTasks({ day, bucket }, controller.signal);
@@ -327,8 +322,13 @@ export function CollectorTasks() {
     { value: 'completed', label: 'Забрано', count: stats?.completed },
   ] as const;
   const manager = user?.role === 'admin' || user?.role === 'purchase_manager';
+  const openSearch = searchParams.get('search') === 'urgent';
+  const openCash = searchParams.get('cash') === '1';
   return (
-    <Layout footer={manager || user?.role === 'collector' ? <SupplierSearchPanel manager={manager} /> : undefined}>
+    <Layout footer={manager || user?.role === 'collector' ? (
+      <SupplierSearchPanel manager={manager} key={openSearch ? 'urgent' : 'default'} defaultOpen={openSearch}
+        onClose={() => { if (openSearch) setSearchParams({}, { replace: true }); }} />
+    ) : undefined}>
       <section className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex min-w-0 items-center gap-2 text-body font-medium">
@@ -348,7 +348,7 @@ export function CollectorTasks() {
             <span className="hidden sm:inline">Обновить</span>
           </Button>
         </div>
-        {manager && <CollectorCashSummary day={day} refreshKey={revision} />}
+        {manager && <CollectorCashSummary key={openCash ? 'open' : 'default'} day={day} refreshKey={revision} defaultExpanded={openCash} />}
         <div className="grid grid-cols-2 gap-1 rounded-xl border border-border-subtle bg-brand-white p-1" role="group" aria-label="Статус сбора">
           {tabs.map(({ value, label, count }) => (
             <button

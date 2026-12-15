@@ -100,10 +100,16 @@ async function getSummary(req, res) {
   const orders = new Map(tasks.map(({ order }) => [order.id, order]));
   let purchases = 0;
   let plannedCash = 0;
+  let remainingAtPickup = 0;
+  let consignmentOutstanding = 0;
   for (const order of orders.values()) {
     purchases += toCents(order.totalAmount);
     if (order.settlementType === 'standard') {
-      plannedCash += toCents(orderAmountDue(order)) + (paidByOrder.get(order.id) || 0);
+      const remaining = toCents(orderAmountDue(order));
+      plannedCash += remaining + (paidByOrder.get(order.id) || 0);
+      remainingAtPickup += remaining;
+    } else if (order.settlementType === 'consignment') {
+      consignmentOutstanding += Math.max(0, toCents(order.totalAmount) - toCents(order.paidAmount));
     }
   }
   const issued = movements.reduce((sum, movement) => sum + (movement.type === 'issue' ? toCents(movement.amount) : 0), 0);
@@ -113,6 +119,8 @@ async function getSummary(req, res) {
     totals: {
       purchases: purchases / 100,
       plannedCash: plannedCash / 100,
+      remainingAtPickup: remainingAtPickup / 100,
+      consignmentOutstanding: consignmentOutstanding / 100,
       issued: issued / 100,
       paid: paid / 100,
       returned: returned / 100,

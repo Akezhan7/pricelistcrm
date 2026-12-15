@@ -39,7 +39,7 @@ import categoryApi from '../services/categoryApi';
 import ordersApi from '../services/ordersApi';
 import type { StockAnalytics, Category, StockStatus } from '../types';
 import getImageUrl from '../utils/image';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { cn } from '../utils/cn';
 import { filterProductsBySearch } from '../utils/productSearch';
 
@@ -77,11 +77,15 @@ const STATUS_STATS: { status: StockStatus | 'all'; label: string }[] = [
 
 export const StockDashboard: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState<StockAnalytics | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [selectedStatus, setSelectedStatus] = useState<StockStatus | 'all'>('all');
+  const [selectedStatus, setSelectedStatus] = useState<StockStatus | 'all'>(() => {
+    const status = searchParams.get('status');
+    return STATUS_STATS.find(({ status: value }) => value === status)?.status ?? 'all';
+  });
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showPurchaseModal, setShowPurchaseModal] = useState(false);

@@ -19,6 +19,7 @@ interface LayoutProps {
 const PAGE_TITLES: Record<string, string> = {
   '/procurement-list': 'Закупочный лист',
   '/dashboard': 'Главная',
+  '/procurement-selection': 'Подбор поставщика',
   '/orders': 'Заявки',
   '/products': 'Товары',
   '/workflow': 'Очередь',

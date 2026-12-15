@@ -70,7 +70,7 @@ export const MobileTabBar: React.FC = () => {
   }
 
   const tabs = user?.role === 'collector'
-    ? MAIN_TABS.map((tab) => tab.id === 'orders' ? COLLECTOR_TAB : tab)
+    ? [COLLECTOR_TAB, ...MAIN_TABS.filter(({ id }) => id !== 'dashboard' && id !== 'orders')]
     : MAIN_TABS;
   const moreActive = !tabs.some((tab) => tab.match?.(location.pathname) ?? location.pathname === tab.path);
 

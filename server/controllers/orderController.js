@@ -1,5 +1,6 @@
 const { lockAndCheckOrder, publishSupplierRequest } = require('../services/supplierOrderApprovalService');
 const { PENDING_SUPPLIER_RESPONSE_STATUSES } = require('../services/supplierResponseNotifications');
+const { procurementQueueWhere } = require('../services/procurementOverviewService');
 const { getSupplierAccessUrl, portalError } = require('../services/supplierPortalService');
 const { releaseOrderItemLinks } = require('../services/orderItemLinkService');
 const { Op } = require('sequelize');
@@ -88,11 +89,19 @@ exports.getOrders = async (req, res) => {
       type,
       dateFrom,
       dateTo,
-      search
+      search,
+      queue,
     } = req.query;
 
     // Построение условий фильтрации
     const where = { isActive: true };
+
+    if (queue) {
+      if (!['admin', 'purchase_manager'].includes(req.user.role)) {
+        return res.status(403).json({ success: false, message: 'Сводка закупок недоступна для вашей роли' });
+      }
+      where[Op.and] = await procurementQueueWhere(queue);
+    }
 
     if (status) {
       where.status = status;

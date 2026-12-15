@@ -79,6 +79,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ searchQuery, onSearchChange })
       label: 'Главная',
       icon: <Home className="w-5 h-5 flex-shrink-0" />,
       path: '/dashboard',
+      excludeRole: 'collector',
+    },
+    {
+      id: 'procurement-selection',
+      label: 'Подбор поставщика',
+      icon: <ShoppingBasket className="w-5 h-5 flex-shrink-0" />,
+      path: '/procurement-selection',
+      requiredRole: ['admin', 'purchase_manager'],
     },
     {
       id: 'orders',

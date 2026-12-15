@@ -10,6 +10,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { Dashboard } from './pages/Dashboard';
+import { CrmOverview } from './pages/CrmOverview';
 import Orders from './pages/Orders';
 import OrderDetails from './pages/OrderDetails';
 import { MapPage } from './pages/MapPage';
@@ -41,7 +42,7 @@ import { SupplierPortalInfoPage } from './pages/SupplierPortalInfoPage';
 /** Уже авторизован — уходим с /login, сохраняя целевой URL после редиректа с защищённой страницы */
 const RedirectIfAuthenticated: React.FC = () => {
   const location = useLocation();
-  const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
+  const from = (location.state as { from?: { pathname: string; search?: string; hash?: string } } | null)?.from;
   return <Navigate to={from || '/dashboard'} replace />;
 };
 
@@ -71,7 +72,7 @@ const AppRoutes: React.FC = () => {
         path="/"
         element={
           <ProtectedRoute>
-            <Dashboard />
+            <Navigate to="/dashboard" replace />
           </ProtectedRoute>
         }
       />
@@ -80,7 +81,18 @@ const AppRoutes: React.FC = () => {
         path="/dashboard"
         element={
           <ProtectedRoute>
-            <Dashboard />
+            {user?.role === 'collector' ? <Navigate to="/collector/tasks" replace /> : (
+              user?.role === 'admin' || user?.role === 'purchase_manager' ? <CrmOverview /> : <Dashboard />
+            )}
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/procurement-selection"
+        element={
+          <ProtectedRoute>
+            {user?.role === 'collector' ? <Navigate to="/collector/tasks" replace /> : <Dashboard />}
           </ProtectedRoute>
         }
       />

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FileText,
   Plus,
@@ -122,10 +122,13 @@ const TYPE_FILTERS: { value?: OrderType; label: string; icon?: React.ReactNode }
 
 const Orders: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { openModal } = useOrderDraft();
 
   const canCreateOrders = user?.role === 'admin' || user?.role === 'purchase_manager';
+  const queueParam = searchParams.get('queue');
+  const queue = canCreateOrders && (queueParam === 'awaiting-supplier' || queueParam === 'received-today') ? queueParam : undefined;
   const canManagePayments = user?.role === 'admin' || user?.role === 'accountant' || user?.role === 'purchase_manager';
 
   const [orders, setOrders] = useState<Order[]>([]);
@@ -159,7 +162,7 @@ const Orders: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const response = await ordersApi.getOrders(filters);
+      const response = await ordersApi.getOrders({ ...filters, queue });
       setOrders(response.orders);
       setPagination(response.pagination);
       setStats(response.stats);
@@ -174,7 +177,14 @@ const Orders: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     loadOrders();
-  }, [filters]);
+  }, [filters, queue]);
+
+  const clearQueue = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('queue');
+    setSearchParams(next, { replace: true });
+    setFilters((previous) => ({ ...previous, page: 1 }));
+  };
 
   const handleStatusFilter = (status?: OrderStatus) => {
     setFilters((prev) => ({ ...prev, status, page: 1 }));
@@ -262,7 +272,7 @@ const Orders: React.FC = () => {
   };
 
   const hasActiveFilters = Boolean(
-    filters.status || filters.paymentStatus || filters.type || filters.search
+    filters.status || filters.paymentStatus || filters.type || filters.search || queue
   );
 
   const formatOrderDate = (date: string) =>
@@ -553,6 +563,12 @@ const Orders: React.FC = () => {
           </CardBody>
         </Card>
 
+        {queue && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-brand-white px-4 py-2">
+            <p className="text-body font-semibold">{queue === 'awaiting-supplier' ? 'Ждут ответа поставщика' : 'Приняты на склад сегодня'}</p>
+            <Button type="button" variant="outline" size="sm" onClick={clearQueue}>Сбросить фильтр</Button>
+          </div>
+        )}
         {/* Orders list */}
         <Card className="overflow-hidden shadow-none hover:shadow-none">
           {loading ? (
@@ -578,7 +594,10 @@ const Orders: React.FC = () => {
                 ) : hasActiveFilters ? (
                   <Button
                     variant="secondary"
-                    onClick={() => setFilters({ page: 1, limit: 20 })}
+                    onClick={() => {
+                      if (queue) clearQueue();
+                      setFilters({ page: 1, limit: 20 });
+                    }}
                   >
                     Сбросить фильтры
                   </Button>

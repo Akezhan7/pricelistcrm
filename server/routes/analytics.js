@@ -11,6 +11,8 @@ const {
   getLowStockProducts,
   getDesignerKpiReport,
   getManagerActivityReport,
+  getProcurementOverview,
+  getCrmActivityReport,
 } = require('../controllers/analyticsController');
 
 const router = express.Router();
@@ -30,6 +32,8 @@ const requireAnalyticsAccess = requireRole('admin', 'purchase_manager', 'account
 router.get('/stock-analytics', auth, requireAnalyticsAccess, getStockAnalytics);
 router.get('/designer-kpi', auth, requireRole('admin'), getDesignerKpiReport);
 router.get('/manager-activity', auth, requireRole('admin'), getManagerActivityReport);
+router.get('/procurement-overview', auth, requireRole('admin', 'purchase_manager'), getProcurementOverview);
+router.get('/crm-activity', auth, requireRole('admin', 'purchase_manager'), getCrmActivityReport);
 
 // Рекомендации для закупки
 router.get('/purchase-suggestions', auth, requireAnalyticsAccess, getPurchaseSuggestions);

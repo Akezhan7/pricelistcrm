@@ -268,8 +268,12 @@ function SearchDetails({ id, manager, onBack, onChanged }: {
   );
 }
 
-export function SupplierSearchPanel({ manager }: { manager: boolean }) {
-  const [open, setOpen] = useState(false);
+export function SupplierSearchPanel({ manager, defaultOpen = false, onClose }: {
+  manager: boolean;
+  defaultOpen?: boolean;
+  onClose?: () => void;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const [priority, setPriority] = useState<SearchPriority>('urgent');
   const [closed, setClosed] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -312,7 +316,14 @@ export function SupplierSearchPanel({ manager }: { manager: boolean }) {
     setPage(1);
     setSelectedId(undefined);
   };
-  const close = () => { setOpen(false); setSelectedId(undefined); setCreating(false); setClosed(false); setPage(1); };
+  const close = () => {
+    setOpen(false);
+    setSelectedId(undefined);
+    setCreating(false);
+    setClosed(false);
+    setPage(1);
+    onClose?.();
+  };
   const tabs = (inDialog: boolean) => (
     <div className="grid grid-cols-2 gap-2" role="group" aria-label="Срочность поиска">
       {priorities.map(({ value, label }) => (

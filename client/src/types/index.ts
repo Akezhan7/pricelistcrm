@@ -847,6 +847,8 @@ export interface OrderStatusOptions {
   canReceiveAtWarehouse: boolean;
 }
 
+export type ProcurementQueue = 'awaiting-supplier' | 'received-today';
+
 export interface OrderFilters {
   page?: number;
   limit?: number;
@@ -857,6 +859,7 @@ export interface OrderFilters {
   dateFrom?: string;
   dateTo?: string;
   search?: string;
+  queue?: ProcurementQueue;
 }
 
 export interface OrderStats {

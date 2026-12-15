@@ -10,7 +10,8 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const { sequelize, User, Supplier, Product, ProductSupplier, Order, OrderItem, SupplierOrderRequest, SupplierPortalAccount,
   OrderCorrection, ProductLifecyclePurchase, ProcurementList, ProcurementListItem, CollectorTask, ProductVariation,
-  Market, Sector, ProductAsset, ProductDumping, ProductMarketplaceListing, Payment, WarehouseReceipt } = require('../models');
+  Market, Sector, ProductAsset, ProductDumping, ProductMarketplaceListing, Payment, WarehouseReceipt,
+  EmployeeTask, EmployeeTaskAssignee } = require('../models');
 const migration = require('../migrations/20261109000000-create-supplier-portal');
 const passwordlessMigration = require('../migrations/20261111000000-allow-passwordless-supplier-accounts');
 const notificationsMigration = require('../migrations/20261121000000-create-supplier-response-notifications');
@@ -50,6 +51,7 @@ async function main() {
   app.use('/api/orders', require('../routes/orders'));
   app.use('/api/warehouse', require('../routes/warehouse'));
   app.use('/api/payments', require('../routes/payments'));
+  app.use('/api/analytics', require('../routes/analytics'));
   app.use('/api/collector', require('../routes/collector'));
   app.use('/api/procurement-lists', require('../routes/procurementLists'));
   server = await new Promise((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
@@ -499,7 +501,10 @@ async function main() {
   await http(cashPath, { method: 'POST', body: { ...movement, type: 'return', amount: '100.00',
     requestId: '1354d4c5-bd26-4b24-8ca9-12ac560a2ad6' } });
   const cashSummary = await http(`${cashPath}?day=${day}&collectorId=${otherCollector.id}`);
-  assert.deepEqual(cashSummary.totals, { purchases: 1400, plannedCash: 700, issued: 1000, paid: 700, returned: 100, balance: 200 });
+  assert.deepEqual(cashSummary.totals, {
+    purchases: 1400, plannedCash: 700, remainingAtPickup: 0, consignmentOutstanding: 400,
+    issued: 1000, paid: 700, returned: 100, balance: 200,
+  });
   const priorDay = '2026-11-20';
   await http(cashPath, { method: 'POST', body: { ...movement, day: priorDay, amount: '200',
     requestId: '1354d4c5-bd26-4b24-8ca9-12ac560a2ad7' } });
@@ -528,6 +533,62 @@ async function main() {
   const pendingOrder = (await http(unavailableOrdersPath)).orders.find((item) => item.id === unavailableOrder.id);
   assert.equal(pendingOrder.status, 'Отправлена поставщику');
   assert.equal(pendingOrder.hasPendingSupplierResponse, true);
+  const overviewPath = '/analytics/procurement-overview';
+  const activityPath = '/analytics/crm-activity';
+  await http(overviewPath, { token: collectorToken, status: 403 });
+  await http(activityPath, { token: collectorToken, status: 403 });
+  await http(activityPath + '?period=14', { status: 400 });
+  await http('/orders?queue=received-today', { token: warehouseToken, status: 403 });
+  const beforeOverview = await http(overviewPath);
+  const [activityBefore] = await http(activityPath + '?period=1', { token: adminToken });
+  const waitingOrder = await makeOrder(1);
+  await waitingOrder.update({ status: 'Отправлена поставщику' });
+  const receivedOrder = await makeOrder(1);
+  await receivedOrder.update({ status: 'Закрыта' });
+  const dayStart = new Date(`${day}T00:00:00+05:00`);
+  await WarehouseReceipt.bulkCreate([
+    { orderId: receivedOrder.id, receivedBy: admin.id, receivedAt: dayStart },
+    { orderId: receivedOrder.id, receivedBy: admin.id, receivedAt: dayStart, receiptType: 'partial' },
+    { orderId: waitingOrder.id, receivedBy: admin.id, receivedAt: new Date(dayStart.getTime() - 1) },
+  ]);
+  await Payment.bulkCreate([
+    { supplierId: suppliers[0].id, amount: 525.25, paymentMethod: 'Перевод', createdBy: buyer.id, paymentDate: dayStart },
+    { supplierId: suppliers[0].id, amount: 990.10, createdBy: buyer.id, paymentDate: new Date(dayStart.getTime() - 1) },
+  ]);
+  const work = await EmployeeTask.bulkCreate([
+    { title: 'Задача закупщика', assignedToUserId: buyer.id },
+    { title: 'Задача склада', assignedToUserId: warehouseOperator.id },
+  ].map((row) => ({ ...row, status: 'done', createdByUserId: admin.id, completedAt: dayStart })));
+  await EmployeeTaskAssignee.bulkCreate(work.map((task) => ({
+    taskId: task.id, userId: task.assignedToUserId, role: 'primary',
+  })));
+  await Product.create({ name: 'Запущенная карточка', article: 'OVERVIEW-LAUNCHED',
+    costPrice: 2.1, sellingPrice: 5, lifecycleStartedAt: dayStart, lifecycleCompletedAt: dayStart, lifecycleStatus: 'in_sale' });
+  const overview = await http(overviewPath);
+  assert.equal(overview.day, day);
+  assert.equal(overview.awaitingSupplier, beforeOverview.awaitingSupplier + 1);
+  assert.equal(overview.receivedToday, beforeOverview.receivedToday + 1);
+  assert.equal(overview.paidToSuppliers, beforeOverview.paidToSuppliers + 525.25);
+  const waiting = await http('/orders?queue=awaiting-supplier&limit=100');
+  assert.equal(waiting.pagination.total, overview.awaitingSupplier);
+  assert.ok(waiting.orders.some(({ id }) => id === waitingOrder.id));
+  assert.ok(!waiting.orders.some(({ id }) => id === unavailableOrder.id));
+  const received = await http('/orders?queue=received-today&limit=100');
+  assert.equal(received.pagination.total, overview.receivedToday);
+  assert.ok(received.orders.some(({ id }) => id === receivedOrder.id));
+  assert.ok(!received.orders.some(({ id }) => id === waitingOrder.id));
+  const activity = await http(activityPath + '?period=7', { token: adminToken });
+  assert.equal(activity.length, 7);
+  assert.equal(activity.at(-1).day, day);
+  assert.equal(activity.at(-1).orders, activityBefore.orders + 2);
+  assert.equal(activity.at(-1).receipts, activityBefore.receipts + 1);
+  assert.equal(activity.at(-1).payments, activityBefore.payments + 525.25);
+  assert.equal(activity.at(-1).tasks, activityBefore.tasks + 2);
+  assert.equal(activity.at(-1).launches, activityBefore.launches + 1);
+  const buyerActivity = await http(activityPath + '?period=30');
+  assert.equal(buyerActivity.length, 30);
+  assert.equal(buyerActivity.at(-1).tasks, 1);
+  assert.equal(buyerActivity.at(-1).launches, undefined);
   await http(decisionPath, { method: 'POST', body: cancellation, token: collectorToken, status: 403 });
   await Promise.all([1, 2].map(() => http(decisionPath, { method: 'POST', body: cancellation })));
   assert.equal((await unavailableOrder.reload()).status, 'Отменена');

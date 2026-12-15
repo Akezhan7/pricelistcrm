@@ -29,7 +29,7 @@ function unwrap<T>(response: { data: ApiResponse<T> }, fallbackMessage: string):
 class TasksApi {
   private baseUrl = '/tasks';
 
-  async getTasks(filters: EmployeeTaskFilters = {}): Promise<EmployeeTasksResponse> {
+  async getTasks(filters: EmployeeTaskFilters = {}, signal?: AbortSignal): Promise<EmployeeTasksResponse> {
     const params = new URLSearchParams();
     appendParam(params, 'scope', filters.scope);
     appendParam(params, 'search', filters.search);
@@ -42,7 +42,7 @@ class TasksApi {
     appendParam(params, 'limit', filters.limit);
 
     const response = await api.get<ApiResponse<EmployeeTasksResponse>>(
-      `${this.baseUrl}${params.toString() ? `?${params}` : ''}`
+      `${this.baseUrl}${params.toString() ? `?${params}` : ''}`, { signal },
     );
     return unwrap(response, 'Не удалось загрузить задачи');
   }

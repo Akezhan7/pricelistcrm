@@ -63,6 +63,7 @@ class OrdersApi {
       if (filters.dateTo) params.append('dateTo', filters.dateTo);
       if (filters.search) params.append('search', filters.search);
       if (filters.type) params.append('type', filters.type);
+      if (filters.queue) params.append('queue', filters.queue);
     }
 
     const url = params.toString() ? `${this.baseUrl}?${params}` : this.baseUrl;

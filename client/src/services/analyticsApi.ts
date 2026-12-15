@@ -5,10 +5,52 @@ import type {
   ApiResponse,
   DesignerKpiReport,
   ManagerActivityReport,
+  ProductLifecycleStatus,
 } from '../types';
+
+export interface ProcurementOverviewData {
+  day: string;
+  awaitingSupplier: number;
+  receivedToday: number;
+  paidToSuppliers: number;
+  criticalStock: number;
+  lowStock: number;
+  activeProducts: number;
+}
+
+export type CrmActivityPeriod = '1' | '7' | '30';
+export type CrmActivityPoint = {
+  day: string;
+  orders: number;
+  receipts: number;
+  payments: number;
+  tasks: number;
+  launches?: number;
+};
+export type WorkflowCounts = Partial<Record<ProductLifecycleStatus, number>>;
 
 class AnalyticsApi {
   private baseUrl = '/analytics';
+
+  async getProcurementOverview(signal: AbortSignal): Promise<ProcurementOverviewData> {
+    const { data } = await api.get<ApiResponse<ProcurementOverviewData>>(`${this.baseUrl}/procurement-overview`, { signal });
+    if (!data.success || !data.data) throw new Error(data.message || 'Не удалось загрузить сводку закупок');
+    return data.data;
+  }
+
+  async getCrmActivity(period: CrmActivityPeriod, signal: AbortSignal): Promise<CrmActivityPoint[]> {
+    const { data } = await api.get<ApiResponse<CrmActivityPoint[]>>(`${this.baseUrl}/crm-activity`, { params: { period }, signal });
+    if (!data.success || !data.data) throw new Error(data.message || 'Не удалось загрузить аналитику CRM');
+    return data.data;
+  }
+
+  async getWorkflowCounts(signal: AbortSignal): Promise<WorkflowCounts> {
+    const { data } = await api.get<ApiResponse<{ statusCounts: WorkflowCounts }>>('/products/workflow', {
+      params: { limit: 1 }, signal,
+    });
+    if (!data.success || !data.data) throw new Error(data.message || 'Не удалось загрузить очередь товаров');
+    return data.data.statusCounts;
+  }
 
   async getStockAnalytics(params?: {
     categoryId?: number;

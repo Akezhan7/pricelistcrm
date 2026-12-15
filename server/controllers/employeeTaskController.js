@@ -573,6 +573,7 @@ async function applyTaskAction(req, res, action) {
 }
 
 module.exports = {
+  getAssignedTaskIds,
   addTaskComment,
   addTaskAttachments,
   downloadTaskAttachment,

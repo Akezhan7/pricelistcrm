@@ -11,12 +11,64 @@ const {
   ProductDesignerKpiEntry,
   ProductMarketplaceListing,
   ProductActionHistory,
+  Payment,
 } = require('../models');
 const { Op } = require('sequelize');
 const { getStockStatus } = require('./productController');
 const { formatStockAnalyticsMessage, formatStockSummary } = require('../utils/whatsappFormatter');
 const { buildDesignerKpiReport } = require('../services/productDesignerKpiService');
 const { buildManagerActivityReport } = require('../services/managerActivityReportService');
+const { currentWorkday, workdayFilters } = require('../services/collectorWorkdayService');
+const { procurementQueueWhere } = require('../services/procurementOverviewService');
+const { getCrmActivity, CRM_ACTIVITY_PERIODS } = require('../services/crmActivityService');
+const { getAssignedTaskIds } = require('./employeeTaskController');
+
+async function getCrmActivityReport(req, res) {
+  const { period = '7' } = req.query;
+  if (!CRM_ACTIVITY_PERIODS.includes(period)) {
+    return res.status(400).json({ success: false, message: 'Выберите сегодня, 7 или 30 дней' });
+  }
+  try {
+    const isAdmin = req.user.role === 'admin';
+    const points = await getCrmActivity({
+      days: Number(period),
+      assignedTaskIds: isAdmin ? null : await getAssignedTaskIds(req.user.id),
+      includeProductLaunches: isAdmin,
+    });
+    return res.json({ success: true, data: points });
+  } catch (error) {
+    console.error('Ошибка получения аналитики CRM:', error);
+    return res.status(500).json({ success: false, message: 'Не удалось загрузить аналитику CRM' });
+  }
+}
+
+async function getProcurementOverview(_req, res) {
+  try {
+    const day = currentWorkday();
+    const { withinDay } = workdayFilters(day, day);
+    const [awaitingSupplier, receivedToday, paidToSuppliers, products] = await Promise.all([
+      procurementQueueWhere('awaiting-supplier', day).then((where) => Order.count({ where: { ...where, isActive: true } })),
+      procurementQueueWhere('received-today', day).then((where) => Order.count({ where: { ...where, isActive: true } })),
+      Payment.sum('amount', { where: { paymentDate: withinDay } }),
+      Product.findAll({ where: { isActive: true }, attributes: ['currentStock', 'minStock'], raw: true }),
+    ]);
+    let criticalStock = 0;
+    let lowStock = 0;
+    for (const { currentStock, minStock } of products) {
+      const { status } = getStockStatus(currentStock, minStock);
+      if (status === 'critical') criticalStock += 1;
+      if (status === 'low') lowStock += 1;
+    }
+
+    res.json({ success: true, data: {
+      day, awaitingSupplier, receivedToday, paidToSuppliers: Number(paidToSuppliers ?? 0), criticalStock, lowStock,
+      activeProducts: products.length,
+    } });
+  } catch (error) {
+    console.error('Ошибка получения сводки закупок:', error);
+    res.status(500).json({ success: false, message: 'Не удалось загрузить сводку закупок' });
+  }
+}
 
 function parseDateFilter(value, fallback) {
   if (!value) return fallback;
@@ -886,6 +938,8 @@ const getManagerActivityReport = async (req, res) => {
 };
 
 module.exports = {
+  getCrmActivityReport,
+  getProcurementOverview,
   getStockOverview,
   getStockByCategory,
   getProductStockHistory,

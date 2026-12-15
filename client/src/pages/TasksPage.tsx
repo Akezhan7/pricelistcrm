@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -270,6 +271,8 @@ export const TasksPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
+  const [searchParams] = useSearchParams();
+  const initialStatus = searchParams.get('status');
   const [tasks, setTasks] = useState<EmployeeTask[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<Partial<Record<EmployeeTaskStatus, number>>>({});
@@ -312,10 +315,11 @@ export const TasksPage: React.FC = () => {
   }>({
     scope: isAdmin ? 'all' : 'assigned',
     search: '',
-    status: 'active',
+    status: initialStatus === 'review' || initialStatus === 'in_progress' || initialStatus === 'returned' || initialStatus === 'new'
+      ? initialStatus : 'active',
     priority: '',
     assignedToUserId: '',
-    overdue: false,
+    overdue: searchParams.get('overdue') === 'true',
     page: 1,
   });
   const [pagination, setPagination] = useState({
