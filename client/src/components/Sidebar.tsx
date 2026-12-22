@@ -28,6 +28,7 @@ import {
   Tag,
   X,
   ShoppingBasket,
+  Wallet,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -59,7 +60,7 @@ const navButtonClass = (active: boolean, collapsed: boolean) =>
   );
 
 export const Sidebar: React.FC<SidebarProps> = ({ searchQuery, onSearchChange }) => {
-  const { user, logout } = useAuth();
+  const { user, logout, canAccessBusinessExpenses } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const {
@@ -81,6 +82,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ searchQuery, onSearchChange })
       path: '/dashboard',
       excludeRole: 'collector',
     },
+    ...(canAccessBusinessExpenses ? [{
+      id: 'business-expenses', label: 'Расходы бизнеса',
+      icon: <Wallet className="w-5 h-5 flex-shrink-0" />, path: '/business-expenses',
+    }] : []),
     {
       id: 'procurement-selection',
       label: 'Подбор поставщика',

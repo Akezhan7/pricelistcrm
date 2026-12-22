@@ -27,6 +27,7 @@ const exportRoutes = require('./routes/export');
 const analyticsRoutes = require('./routes/analytics');
 const taskRoutes = require('./routes/tasks');
 const procurementListRoutes = require('./routes/procurementLists');
+const businessExpenseRoutes = require('./routes/businessExpenses');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -162,6 +163,7 @@ app.use('/api/export', exportRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/procurement-lists', procurementListRoutes);
+app.use('/api/business-expenses', businessExpenseRoutes);
 app.use('/api/supplier-portal', require('./routes/supplierPortal'));
 
 // Базовый маршрут

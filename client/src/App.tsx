@@ -11,6 +11,7 @@ import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { Dashboard } from './pages/Dashboard';
 import { CrmOverview } from './pages/CrmOverview';
+import { BusinessExpensesPage } from './pages/BusinessExpensesPage';
 import Orders from './pages/Orders';
 import OrderDetails from './pages/OrderDetails';
 import { MapPage } from './pages/MapPage';
@@ -47,7 +48,7 @@ const RedirectIfAuthenticated: React.FC = () => {
 };
 
 const AppRoutes: React.FC = () => {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, canAccessBusinessExpenses, businessExpensesAccessReady } = useAuth();
 
   if (!isAuthReady) {
     return (
@@ -88,6 +89,11 @@ const AppRoutes: React.FC = () => {
         }
       />
 
+      <Route
+        path="/business-expenses"
+        element={<ProtectedRoute>{!businessExpensesAccessReady ? <Spinner /> : canAccessBusinessExpenses
+          ? <BusinessExpensesPage /> : <Navigate to="/dashboard" replace />}</ProtectedRoute>}
+      />
       <Route
         path="/procurement-selection"
         element={

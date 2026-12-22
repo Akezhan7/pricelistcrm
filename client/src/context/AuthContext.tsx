@@ -20,6 +20,8 @@ type AuthContextType = {
   token: string | null;
   /** false до чтения сессии из localStorage (чтобы не редиректить при F5) */
   isAuthReady: boolean;
+  canAccessBusinessExpenses: boolean;
+  businessExpensesAccessReady: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => void;
@@ -31,6 +33,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
+  const [expenseAccess, setExpenseAccess] = useState<{ userId: number; allowed: boolean } | null>(null);
+  const userId = user?.id;
+  const role = user?.role;
+
+  useEffect(() => {
+    if (!userId || role !== 'admin') return;
+    const controller = new AbortController();
+    const refreshAccess = () => {
+      void api.get<{ data: { allowed: boolean } }>('/business-expenses/access', { signal: controller.signal })
+        .then(({ data }) => { if (!controller.signal.aborted) setExpenseAccess({ userId, allowed: data.data.allowed }); })
+        .catch(() => { if (!controller.signal.aborted) setExpenseAccess({ userId, allowed: false }); });
+    };
+    refreshAccess();
+    window.addEventListener('focus', refreshAccess);
+    return () => { controller.abort(); window.removeEventListener('focus', refreshAccess); };
+  }, [userId, role]);
 
   useEffect(() => {
     try {
@@ -65,6 +83,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    setExpenseAccess(null);
     setUser(null);
     setToken(null);
     localStorage.removeItem('user');
@@ -72,7 +91,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, isAuthReady, login, register, logout }}>
+    <AuthContext.Provider value={{
+      user, token, isAuthReady,
+      canAccessBusinessExpenses: role === 'admin' && expenseAccess?.userId === userId && expenseAccess?.allowed === true,
+      businessExpensesAccessReady: role !== 'admin' || expenseAccess?.userId === userId,
+      login, register, logout,
+    }}>
       {children}
     </AuthContext.Provider>
   );
