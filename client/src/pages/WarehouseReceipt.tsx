@@ -87,6 +87,11 @@ export const WarehouseReceipt: React.FC = () => {
   const paidCents = Math.round(Number(selectedOrder?.paidAmount ?? 0) * 100);
   const receivedTotalCents = receiptItems.reduce((sum, item) => sum + item.receivedQuantity * item.unitPriceCents, 0);
   const remainingCents = Math.max(0, receivedTotalCents - paidCents);
+  const noAdditionalPaymentReason = remainingCents === 0
+    ? receivedTotalCents === 0
+      ? 'По указанному количеству стоимость приёмки составляет 0 ₸. Проверьте принятое количество.'
+      : 'Стоимость принятого товара уже покрыта учтённой оплатой. Для этой приёмки выберите «Нет».'
+    : '';
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -194,6 +199,10 @@ export const WarehouseReceipt: React.FC = () => {
       }
       payment = null;
       if (paymentChoice === 'paid') {
+        if (noAdditionalPaymentReason) {
+          toast.warning(noAdditionalPaymentReason);
+          return;
+        }
         const amount = paymentAmount.trim().replace(',', '.');
         const amountCents = Math.round(Number(amount) * 100);
         if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || amountCents < 1 || amountCents > remainingCents) {
@@ -534,12 +543,24 @@ export const WarehouseReceipt: React.FC = () => {
                         <input type="radio" name="receipt-payment" checked={paymentChoice === 'none'} onChange={() => setPaymentChoice('none')} />
                         Нет
                       </label>
-                      <label className="flex min-h-11 items-center gap-2">
-                        <input type="radio" name="receipt-payment" checked={paymentChoice === 'paid'} disabled={remainingCents === 0 && paymentChoice !== 'paid'} onChange={() => setPaymentChoice('paid')} />
+                      <label className={cn('flex min-h-11 items-center gap-2', noAdditionalPaymentReason && 'text-text-muted')}>
+                        <input
+                          type="radio"
+                          name="receipt-payment"
+                          checked={paymentChoice === 'paid'}
+                          disabled={Boolean(noAdditionalPaymentReason)}
+                          aria-describedby={noAdditionalPaymentReason ? 'receipt-payment-reason' : undefined}
+                          onChange={() => setPaymentChoice('paid')}
+                        />
                         Да, была оплата
                       </label>
                     </div>
-                    {paymentChoice === 'paid' && (
+                    {noAdditionalPaymentReason && (
+                      <p id="receipt-payment-reason" className="text-sm text-text-muted" role="status">
+                        {noAdditionalPaymentReason}
+                      </p>
+                    )}
+                    {paymentChoice === 'paid' && !noAdditionalPaymentReason && (
                       <div className="grid gap-3 sm:grid-cols-2">
                         <Input label="Фактическая сумма оплаты, ₸" inputMode="decimal" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} />
                         <Select label="Способ оплаты" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as ReceiptPaymentMethod | '')}>
