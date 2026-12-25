@@ -3,6 +3,9 @@ const multer = require('multer');
 const { auth, requireRole } = require('../middleware/auth');
 const { expenseError } = require('../services/businessExpenseRules');
 const expenses = require('../services/businessExpensesService');
+const { SalaryProfile } = require('../models/BusinessExpenses');
+const schedules = require('../services/businessExpenseSchedules');
+const packaging = require('../services/businessPackagingService');
 
 const router = express.Router();
 const manager = requireRole('admin');
@@ -66,21 +69,35 @@ router.param('itemId', (req, res, next, value) => {
 });
 
 router.get('/directory', manager, read(() => expenses.directory()));
+router.get('/salary-profiles', manager, read(() => SalaryProfile.findAll({ order: [['name', 'ASC']] })));
+router.post('/salary-profiles', manager, read(({ body }) => schedules.saveProfile(null, body)));
+router.patch('/salary-profiles/:id', manager, read(({ params, body }) => schedules.saveProfile(params.id, body)));
+router.get('/packaging', read(({ query }) => packaging.list(query.month, query.from, query.to)));
+router.post('/packaging/materials', manager, read(({ body }) => packaging.saveMaterial(null, body)));
+router.patch('/packaging/materials/:id', manager, read(({ params, body }) => packaging.saveMaterial(params.id, body)));
+router.post('/packaging/issues', read(({ user, body }) => packaging.issue(body, user)));
+router.post('/packaging/issues/:id/cancel', manager, read(async ({ params, body, user }) => {
+  await packaging.cancel(params.id, body.reason, user);
+  return true;
+}));
 router.get('/report', manager, read(({ query }) => {
   if (query.kind && !['salary', 'expense'].includes(query.kind)) throw expenseError('Некорректный вид расхода');
-  return expenses.report(query.month, query.kind);
+  if (query.section && !expenses.expenseSections.includes(query.section)) throw expenseError('Некорректный раздел');
+  return expenses.report(query.month, query.kind, query.section);
 }));
 router.post('/categories', manager, read(({ body }) => expenses.saveCategory(null, body)));
 router.patch('/categories/:id', manager, read(({ params, body }) => expenses.saveCategory(params.id, body)));
 router.get('/', read(({ user, query }) => {
   if (query.kind && !['salary', 'expense'].includes(query.kind)) throw expenseError('Некорректный вид расхода');
-  return expenses.list(user, query.month, query.kind, query.days === '30' ? 30 : 7);
+  if (query.section && !expenses.expenseSections.includes(query.section)) throw expenseError('Некорректный раздел');
+  return expenses.list(user, query.month, query.kind, query.days === '30' ? 30 : 7, query.section, query.from, query.to);
 }));
 router.post('/', manager, read(async ({ user, body }) => ({ id: await expenses.save(null, body, user) })));
 router.get('/:id', read(({ user, params }) => expenses.detail(params.id, user)));
 router.patch('/:id', manager, read(async ({ user, params, body }) => ({ id: await expenses.save(params.id, body, user) })));
 router.post('/:id/cancel', manager, read(({ user, params, body }) => expenses.cancel(params.id, null, body.reason, user)));
 router.post('/:id/repeat-next', manager, read(async ({ user, params }) => ({ id: await expenses.repeatNext(params.id, user) })));
+router.post('/:id/salary-adjustments', manager, read(({ user, params, body }) => schedules.adjustSalary(params.id, body, user)));
 router.post('/:id/payments', checkExpense, uploadFile,
   read(async ({ user, params, body, file }) => ({ id: await expenses.addPayment(params.id, body, file, user) })));
 router.post('/:id/payments/:itemId/cancel', manager,

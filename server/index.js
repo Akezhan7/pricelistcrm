@@ -28,6 +28,7 @@ const analyticsRoutes = require('./routes/analytics');
 const taskRoutes = require('./routes/tasks');
 const procurementListRoutes = require('./routes/procurementLists');
 const businessExpenseRoutes = require('./routes/businessExpenses');
+const { generateCurrent: generateCurrentBusinessExpenses } = require('./services/businessExpenseSchedules');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -295,6 +296,13 @@ async function startServer() {
       }
     }
 
+    const refreshExpenseSchedules = () => {
+      generateCurrentBusinessExpenses().catch((error) => console.error('Не удалось создать регулярные расходы:', error.message));
+    };
+    refreshExpenseSchedules();
+    const expenseScheduleTimer = setInterval(refreshExpenseSchedules, 30 * 60 * 1000);
+    expenseScheduleTimer.unref();
+
     // Запуск сервера
     const server = app.listen(PORT, () => {
       console.log('\n🚀 ========================================');
@@ -311,6 +319,7 @@ async function startServer() {
 
     // Graceful shutdown
     const gracefulShutdown = async (signal) => {
+      clearInterval(expenseScheduleTimer);
       console.log(`\n⚠️  Получен сигнал ${signal}, начинается корректное завершение...`);
       
       // Принудительное завершение через 10 секунд

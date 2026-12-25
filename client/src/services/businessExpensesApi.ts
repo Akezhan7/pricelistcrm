@@ -2,6 +2,12 @@ import api from '../utils/api';
 import type { ApiResponse } from '../types';
 
 export type ExpenseKind = 'salary' | 'expense';
+export type ExpenseSection = 'salary' | 'warehouse' | 'services' | 'delivery' | 'other';
+export type DeliveryType = 'supplier' | 'customer' | 'express' | 'exchange';
+export const deliveryLabels: Record<DeliveryType, string> = {
+  supplier: 'Поставщик → склад', customer: 'Склад → клиент', express: 'Экспресс с Байсата', exchange: 'Обмен или замена',
+};
+export type ExpenseRange = { from: string; to: string };
 export type PaymentKind = 'payment' | 'advance' | 'final' | 'other';
 export type ExpenseStatus = 'unpaid' | 'partial' | 'paid' | 'cancelled';
 export type ExpenseCategory = { id: number; name: string; parentId: number | null };
@@ -9,6 +15,7 @@ export type ExpensePerson = { id: number; name: string };
 
 export interface ExpenseInput {
   kind: ExpenseKind;
+  section: ExpenseSection;
   title: string;
   employeeId: number | null;
   payerId: number | null;
@@ -19,11 +26,17 @@ export interface ExpenseInput {
   amount: string;
   note: string;
   repeating: boolean;
+  recipient: string;
+  deliveryType: DeliveryType;
+  deliveryRoute: string;
+  advancedBy: number | null;
+  paymentRequestId?: string;
 }
 
 export interface ExpenseRow {
   id: number;
   kind: ExpenseKind;
+  section: ExpenseSection;
   title: string;
   employeeId: number | null;
   payerId: number | null;
@@ -34,6 +47,16 @@ export interface ExpenseRow {
   amount: string;
   note: string | null;
   seriesId: string | null;
+  recurrenceEnabled: boolean;
+  salaryProfile: ExpensePerson | null;
+  salaryBase: string | null;
+  bonus: string;
+  deduction: string;
+  recipient: string | null;
+  deliveryType: DeliveryType | null;
+  deliveryRoute: string | null;
+  advancedBy: number | null;
+  advancePayer: ExpensePerson | null;
   employee: ExpensePerson | null;
   payer: ExpensePerson | null;
   category: ExpenseCategory | null;
@@ -70,6 +93,7 @@ export interface ExpenseEvent {
     before?: { amount?: string; dueDate?: string };
     after?: { amount?: string; dueDate?: string };
     amount?: string;
+    kind?: 'bonus' | 'deduction';
   } | null;
 }
 
@@ -85,6 +109,9 @@ export type ExpenseList = {
   items: ExpenseRow[];
   calendar: ExpenseRow[];
   upcoming: ExpenseRow[];
+  overdue: ExpenseRow[];
+  sections: { key: ExpenseSection; paid: string; remaining: string; overdue: string }[];
+  deliveries: { key: DeliveryType; count: number; amount: string; reimbursement: string }[];
   summaries: { accrued: string; paid: string; remaining: string; overdue: string };
 };
 export type ExpenseReport = {
@@ -92,7 +119,20 @@ export type ExpenseReport = {
   categories: { id: number | null; name: string; paid: string }[];
   payments: { id: number; amount: string; paidAt: string; expense: {
     id: number; kind: ExpenseKind; title: string; categoryId: number | null; employee: Pick<ExpensePerson, 'name'> | null;
+    salaryProfile: Pick<ExpensePerson, 'name'> | null;
   } }[];
+};
+export type SalaryProfileInput = { name: string; userId: number | null; baseAmount: string; startMonth: string; payDay: number };
+export type SalaryProfile = SalaryProfileInput & { id: number };
+export type PackagingUnit = 'piece' | 'meter' | 'roll';
+export type MaterialInput = { productId: number; unit: PackagingUnit; unitCost: string; active: boolean };
+export type PackagingMaterial = MaterialInput & {
+  id: number; product: { id: number; name: string; internalName?: string; article: string };
+};
+export type PackagingHistory = {
+  total: string; materials: PackagingMaterial[];
+  issues: { id: number; materialName: string; unit: PackagingUnit; quantity: string; unitCost: string;
+    cost: string; actorName: string; createdAt: string; cancelledAt: string | null; cancelReason: string | null }[];
 };
 
 const base = '/business-expenses';
@@ -102,11 +142,25 @@ const dataOf = <T>(response: { data: ApiResponse<T> }) => {
 };
 
 const businessExpensesApi = {
-  list: async (month: string, kind: ExpenseKind | '', days: number, signal: AbortSignal) =>
-    dataOf(await api.get<ApiResponse<ExpenseList>>(base, { params: { month, kind: kind || undefined, days }, signal })),
+  list: async (month: string, section: ExpenseSection | undefined, days: number, signal: AbortSignal, range?: ExpenseRange) =>
+    dataOf(await api.get<ApiResponse<ExpenseList>>(base, { params: { month, section, days, ...range }, signal })),
   directory: async (signal?: AbortSignal) => dataOf(await api.get<ApiResponse<ExpenseDirectory>>(`${base}/directory`, { signal })),
-  report: async (month: string, kind: ExpenseKind | '', signal: AbortSignal) =>
-    dataOf(await api.get<ApiResponse<ExpenseReport>>(`${base}/report`, { params: { month, kind: kind || undefined }, signal })),
+  report: async (month: string, section: ExpenseSection | undefined, signal: AbortSignal) =>
+    dataOf(await api.get<ApiResponse<ExpenseReport>>(`${base}/report`, { params: { month, section }, signal })),
+  profiles: async () => dataOf(await api.get<ApiResponse<SalaryProfile[]>>(`${base}/salary-profiles`)),
+  saveProfile: async (input: SalaryProfileInput, id?: number) => id
+    ? api.patch(`${base}/salary-profiles/${id}`, input)
+    : api.post(`${base}/salary-profiles`, input),
+  salaryAdjustment: async (id: number, kind: 'bonus' | 'deduction', amount: string, note: string, requestId: string) =>
+    api.post(`${base}/${id}/salary-adjustments`, { kind, amount, note, requestId }),
+  packaging: async (month: string, range?: ExpenseRange, signal?: AbortSignal) =>
+    dataOf(await api.get<ApiResponse<PackagingHistory>>(`${base}/packaging`, { params: { month, ...range }, signal })),
+  saveMaterial: async (input: MaterialInput, id?: number) => id
+    ? api.patch(`${base}/packaging/materials/${id}`, input)
+    : api.post(`${base}/packaging/materials`, input),
+  issuePackaging: async (requestId: string, lines: { materialId: number; quantity: string }[]) =>
+    api.post(`${base}/packaging/issues`, { requestId, lines }),
+  cancelIssue: async (id: number, reason: string) => api.post(`${base}/packaging/issues/${id}/cancel`, { reason }),
   detail: async (id: number, signal?: AbortSignal) => dataOf(await api.get<ApiResponse<ExpenseDetail>>(`${base}/${id}`, { signal })),
   save: async (input: ExpenseInput, id?: number) => dataOf(id
     ? await api.patch<ApiResponse<{ id: number }>>(`${base}/${id}`, input)
