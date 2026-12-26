@@ -3,7 +3,7 @@ const { Op, QueryTypes } = require('sequelize');
 const { sequelize, User } = require('../models');
 const { Category, Expense, Payment, File, Event, SalaryProfile } = require('../models/BusinessExpenses');
 const { currentWorkday, workdayFilters } = require('./collectorWorkdayService');
-const { expenseError, money, decimal, positiveAmount, isDay, nextMonth, expenseBalance } = require('./businessExpenseRules');
+const { expenseError, money, decimal, positiveAmount, isDay, nextMonth, salaryDueDate, expenseBalance } = require('./businessExpenseRules');
 
 const paymentKinds = { salary: ['advance', 'final', 'other'], expense: ['payment'] };
 const paymentRequestPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -159,7 +159,8 @@ async function list(user, month, kind, days, section, from, to) {
   const accountingPeriod = (row) => row.period && !from ? row.period : row.dueDate;
   const periodWhere = from ? { dueDate: dueInMonth } : { [Op.or]: [{ period: start }, { period: null, dueDate: dueInMonth }] };
   const filters = { ...scope(user), ...(kind && { kind }), ...(section && { section }) };
-  const [records, paidThisMonth] = await Promise.all([
+  const showPlans = isManager(user) && section === 'salary' && !from && start >= today.slice(0, 7) + '-01';
+  const [records, paidThisMonth, profiles] = await Promise.all([
     Expense.findAll({
       where: { ...filters, [Op.or]: [periodWhere, { dueDate: dueInMonth },
         { cancelledAt: null, dueDate: { [Op.lt]: upcomingEnd } }] },
@@ -175,6 +176,10 @@ async function list(user, month, kind, days, section, from, to) {
       group: [sequelize.col('expense.section')],
       raw: true,
     }),
+    showPlans ? SalaryProfile.findAll({
+      where: { startMonth: { [Op.lte]: start } },
+      attributes: ['id', 'name', 'userId', 'baseAmount', 'payDay'],
+    }) : [],
   ]);
   const actual = await totals(records.map(({ id }) => id));
   const rows = records.map((record) => ({
@@ -182,13 +187,21 @@ async function list(user, month, kind, days, section, from, to) {
   }));
   const items = rows.filter((item) => accountingPeriod(item) >= start && accountingPeriod(item) < end);
   const active = items.filter(({ status }) => status !== 'cancelled');
+  const scheduledProfiles = new Set(items.map(({ salaryProfileId }) => salaryProfileId));
+  const salariedEmployees = new Set(active.map(({ employeeId }) => employeeId));
+  const plannedSalaries = profiles
+    .filter(({ id, userId }) => !scheduledProfiles.has(id) && (!userId || !salariedEmployees.has(userId)))
+    .map(({ id, name, userId, baseAmount, payDay }) => ({
+      profileId: id, name, userId, amount: baseAmount, dueDate: salaryDueDate(start, payDay),
+    }))
+    .sort((left, right) => left.dueDate.localeCompare(right.dueDate) || left.name.localeCompare(right.name, 'ru'));
   const sum = (entries, field) => decimal(entries.reduce((total, row) => total + money(row[field]), 0n));
   const overdue = rows.filter((row) => row.overdue);
   const paidBySection = new Map(paidThisMonth.map((row) => [row.section, row.paid]));
   const upcoming = rows.filter(({ dueDate, status, remaining }) => status !== 'cancelled'
     && money(remaining) > 0n && dueDate >= today && dueDate < upcomingEnd);
   return {
-    today, items,
+    today, items, plannedSalaries,
     summaries: {
       accrued: sum(active, 'amount'), paid: sum(paidThisMonth, 'paid'),
       remaining: sum(active, 'remaining'), overdue: sum(overdue, 'remaining'),
@@ -319,7 +332,7 @@ async function addPayment(id, payload, receipt, user) {
 }
 
 async function cancel(id, paymentId, reason, user) {
-  const note = text(reason, 500, true);
+  const note = text(reason, 500);
   await sequelize.transaction(async (transaction) => {
     await lockSchedule(transaction);
     const expense = await findExpense(id, user, transaction);
@@ -331,7 +344,7 @@ async function cancel(id, paymentId, reason, user) {
       await history(expense, user, 'payment_cancelled', transaction, { paymentId, amount: payment.amount }, note);
     } else {
       if (expense.cancelledAt) return;
-      if (await paidFor(expense, transaction) > 0n) throw expenseError('Сначала отмените действующие оплаты', 409);
+      if (await paidFor(expense, transaction) > 0n) throw expenseError('К начислению привязаны оплаты. В истории оплат можно исправить ошибочно внесённые записи.', 409);
       await expense.update({ cancelledAt: new Date() }, { transaction });
       await history(expense, user, 'cancelled', transaction, null, note);
     }

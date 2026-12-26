@@ -30,6 +30,12 @@ function nextMonth(day, desiredDay = 1) {
   return new Date(Date.UTC(year, month, Math.min(days, desiredDay))).toISOString().slice(0, 10);
 }
 
+function salaryDueDate(period, payDay) {
+  const [year, month] = period.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return period.slice(0, 8) + String(Math.min(payDay, lastDay)).padStart(2, '0');
+}
+
 function expenseBalance(expense, paid, today) {
   const difference = money(expense.amount) - paid;
   const remaining = difference > 0n ? difference : 0n;
@@ -40,4 +46,4 @@ function expenseBalance(expense, paid, today) {
   return { paid: decimal(paid), remaining: decimal(remaining), overpaid: decimal(overpaid), overdue, status };
 }
 
-module.exports = { expenseError, money, decimal, positiveAmount, isDay, nextMonth, expenseBalance };
+module.exports = { expenseError, money, decimal, positiveAmount, isDay, nextMonth, salaryDueDate, expenseBalance };

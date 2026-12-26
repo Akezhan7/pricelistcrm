@@ -238,7 +238,9 @@ export function ExpensePaymentForm({ expense, isManager, onClose, onSaved }: {
   );
 }
 
-export function ExpenseCancellation({ onClose, onSave }: { onClose: () => void; onSave: (reason: string) => Promise<void> }) {
+export function ExpenseCancellation({ title, description, onClose, onSave }: {
+  title: string; description?: string; onClose: () => void; onSave: (reason: string) => Promise<void>;
+}) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -251,10 +253,11 @@ export function ExpenseCancellation({ onClose, onSave }: { onClose: () => void; 
     finally { setBusy(false); }
   };
   return (
-    <Modal isOpen onClose={() => { if (!busy) onClose(); }} title="Отмена записи">
+    <Modal isOpen onClose={() => { if (!busy) onClose(); }} title={title}>
       <form onSubmit={(event) => void save(event)} className="space-y-4">
         {error && <Alert variant="error">{error}</Alert>}
-        <Textarea label="Причина отмены" required maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
+        {description && <p className="text-sm text-text-muted">{description}</p>}
+        <Textarea label="Причина отмены (необязательно)" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
         <div className="flex justify-end gap-2">
           <Button type="button" disabled={busy} variant="secondary" onClick={onClose}>Назад</Button>
           <Button type="submit" variant="destructive" loading={busy}>Подтвердить отмену</Button>

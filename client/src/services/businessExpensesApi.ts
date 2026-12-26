@@ -104,9 +104,11 @@ export type ExpenseDetail = ExpenseRow & {
 };
 
 export type ExpenseDirectory = { categories: ExpenseCategory[]; employees: ExpensePerson[] };
+export type PlannedSalary = { profileId: number; name: string; userId: number | null; amount: string; dueDate: string };
 export type ExpenseList = {
   today: string;
   items: ExpenseRow[];
+  plannedSalaries: PlannedSalary[];
   calendar: ExpenseRow[];
   upcoming: ExpenseRow[];
   overdue: ExpenseRow[];

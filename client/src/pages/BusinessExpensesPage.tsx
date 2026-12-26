@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Plus, Settings2, Wallet } from 'lucide-react';
 import { Layout } from '../components/Layout';
-import { Alert, Button, Input, Select, Spinner } from '../components/ui';
+import { Alert, Badge, Button, Input, Select, Spinner } from '../components/ui';
 import { BusinessExpenseDetails, ExpenseBadges, expenseDate, expenseTitle } from '../components/BusinessExpenseDetails';
 import { BusinessExpenseDirectory } from '../components/BusinessExpenseDirectory';
 import { PackagingPanel, SalaryAdjustmentForm, SalaryProfiles } from '../components/BusinessExpenseOperations';
@@ -10,7 +10,7 @@ import { ExpenseCancellation, ExpenseEditor, ExpensePaymentForm, expenseErrorMes
 import { useAuth } from '../context/AuthContext';
 import businessExpensesApi, {
   deliveryLabels, type ExpenseDetail, type ExpenseDirectory, type ExpenseKind, type ExpenseList, type ExpenseRange,
-  type ExpenseReport, type ExpenseRow, type ExpenseSection,
+  type ExpenseReport, type ExpenseRow, type ExpenseSection, type PlannedSalary,
 } from '../services/businessExpensesApi';
 import { currentWorkday } from '../utils/collectorWorkday';
 import { cn } from '../utils/cn';
@@ -65,19 +65,43 @@ function ExpenseItems({ rows, onOpen }: { rows: ExpenseRow[]; onOpen: (id: numbe
   );
 }
 
-function ExpenseCalendar({ rows, onOpen }: { rows: ExpenseRow[]; onOpen: (id: number) => void }) {
-  const days = new Map<string, ExpenseRow[]>();
-  for (const item of rows) {
-    const list = days.get(item.dueDate) ?? [];
-    list.push(item);
-    days.set(item.dueDate, list);
+function PlannedSalaryItems({ rows, showDate }: { rows: PlannedSalary[]; showDate?: boolean }) {
+  return (
+    <ul className="divide-y divide-border-subtle">
+      {rows.map((salary) => (
+        <li key={salary.profileId} className="flex items-start justify-between gap-3 px-2 py-3">
+          <div className="min-w-0 space-y-1">
+            <p className="break-words font-medium">{salary.name}</p>
+            {showDate && <p className="text-xs text-text-muted">{expenseDate(salary.dueDate)}</p>}
+            <Badge variant="info">Запланировано</Badge>
+          </div>
+          <p className="shrink-0 text-right text-sm font-semibold tabular-nums">{expenseMoney(salary.amount)}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ExpenseCalendar({ rows, planned, onOpen }: {
+  rows: ExpenseRow[]; planned: PlannedSalary[]; onOpen: (id: number) => void;
+}) {
+  const days = new Map<string, { items: ExpenseRow[]; plans: PlannedSalary[] }>();
+  function group(date: string) {
+    const existing = days.get(date);
+    if (existing) return existing;
+    const day: { items: ExpenseRow[]; plans: PlannedSalary[] } = { items: [], plans: [] };
+    days.set(date, day);
+    return day;
   }
+  for (const item of rows) group(item.dueDate).items.push(item);
+  for (const salary of planned) group(salary.dueDate).plans.push(salary);
   return days.size ? (
     <div className="space-y-3">
-      {Array.from(days, ([day, items]) => (
+      {Array.from(days).sort(([left], [right]) => left.localeCompare(right)).map(([day, { items, plans }]) => (
         <section key={day} className={panelClass}>
           <h3 className="font-semibold">{expenseDate(day)}</h3>
-          <ExpenseItems rows={items} onOpen={onOpen} />
+          {items.length > 0 && <ExpenseItems rows={items} onOpen={onOpen} />}
+          {plans.length > 0 && <PlannedSalaryItems rows={plans} />}
         </section>
       ))}
     </div>
@@ -228,6 +252,9 @@ export function BusinessExpensesPage() {
 
   const filters = (item: ExpenseRow) => (!status || (status === 'overdue' ? item.overdue : status === item.status))
     && (!category || Number(category) === item.categoryId) && (!employee || Number(employee) === item.employeeId);
+  const obligations = (status === 'overdue' ? list?.overdue : list?.items)?.filter(filters) ?? [];
+  const planned = !category && (!status || status === 'planned')
+    ? (list?.plannedSalaries ?? []).filter((salary) => !employee || Number(employee) === salary.userId) : [];
   const metrics = list && [
     ['Фактически оплачено', list.summaries.paid],
     ['Осталось оплатить за период', list.summaries.remaining],
@@ -351,6 +378,7 @@ export function BusinessExpensesPage() {
               <Select label="Статус" value={status} onChange={(event) => setStatus(event.target.value)}>
                 <option value="">Все статусы</option><option value="unpaid">Не оплачено</option><option value="partial">Частично оплачено</option>
                 <option value="paid">Оплачено</option><option value="overdue">Просрочено</option><option value="cancelled">Отменено</option>
+                {section === 'salary' && <option value="planned">Запланировано</option>}
               </Select>
               {directory && <>
                 <Select label="Категория" value={category} onChange={(event) => setCategory(event.target.value)}>
@@ -365,12 +393,19 @@ export function BusinessExpensesPage() {
             </div>}
             {view === 'report' && manager && <ExpensesReport key={`${month}-${tab}-${revision}`} month={month} section={section} onOpen={open} />}
             {view !== 'report' && listBusy && <Spinner />}
-            {view === 'calendar' && list && <ExpenseCalendar rows={list.calendar.filter(filters)} onOpen={open} />}
+            {view === 'calendar' && list && <ExpenseCalendar rows={list.calendar.filter(filters)} planned={planned} onOpen={open} />}
             {view === 'list' && list && (
               <div className="grid items-start gap-4 xl:grid-cols-3">
                 <section className={cn(panelClass, 'xl:col-span-2')}>
-                  <h2 className="font-semibold">{status === 'overdue' ? 'Просроченные обязательства' : 'Обязательства за период'}</h2>
-                  <ExpenseItems rows={(status === 'overdue' ? list.overdue : list.items).filter(filters)} onOpen={open} />
+                  {(obligations.length > 0 || !planned.length) && <>
+                    <h2 className="font-semibold">{status === 'overdue' ? 'Просроченные обязательства' : 'Обязательства за период'}</h2>
+                    <ExpenseItems rows={obligations} onOpen={open} />
+                  </>}
+                  {planned.length > 0 && <div className={cn(obligations.length > 0 && 'mt-4 border-t border-border-subtle pt-4')}>
+                    <h2 className="font-semibold">Запланированные зарплаты</h2>
+                    <p className="mt-1 text-sm text-text-muted">После автоматического начисления здесь появятся карточки для оплаты.</p>
+                    <PlannedSalaryItems rows={planned} showDate />
+                  </div>}
                 </section>
                 <section className={panelClass}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -392,7 +427,10 @@ export function BusinessExpensesPage() {
         onSaved={(savedId) => { setEditor(undefined); refresh(); open(savedId); }} />}
       {payment && shown && <ExpensePaymentForm expense={shown} isManager={manager} onClose={() => setPayment(false)}
         onSaved={() => { setPayment(false); refresh(); }} />}
-      {cancellation && shown && <ExpenseCancellation onClose={() => setCancellation(undefined)} onSave={async (reason) => {
+      {cancellation && shown && <ExpenseCancellation
+        title={cancellation.paymentId ? 'Отмена записи об оплате' : 'Отмена начисления'}
+        description={cancellation.paymentId ? 'Запись исключится из суммы выплат в CRM. Фактический перевод денег останется в силе.' : undefined}
+        onClose={() => setCancellation(undefined)} onSave={async (reason) => {
         await businessExpensesApi.cancel(shown.id, reason, cancellation.paymentId);
         setCancellation(undefined);
         refresh();

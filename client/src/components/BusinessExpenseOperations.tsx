@@ -258,7 +258,7 @@ export function PackagingPanel({ month, range, historyFilters }: { month: string
         </ul>
       </section>
       {editor && <MaterialEditor item={editor.item} onClose={() => setEditor(undefined)} onSaved={() => { setEditor(undefined); refresh(); }} />}
-      {cancelId && <ExpenseCancellation onClose={() => setCancelId(undefined)} onSave={async (reason) => {
+      {cancelId && <ExpenseCancellation title="Отмена выдачи" onClose={() => setCancelId(undefined)} onSave={async (reason) => {
         await api.cancelIssue(cancelId, reason);
         setCancelId(undefined);
         refresh();

@@ -49,6 +49,7 @@ export function BusinessExpenseDetails({ expense, manager, onBack, onEdit, onPay
   const [showFile, setShowFile] = useState(false);
   const [file, setFile] = useState<File>();
   const active = expense.status !== 'cancelled';
+  const hasPayments = expense.payments.some(({ cancelledAt }) => !cancelledAt);
   const run = async (handler: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -116,8 +117,13 @@ export function BusinessExpenseDetails({ expense, manager, onBack, onEdit, onPay
                 onRepeat(result.id);
               })}>Создать на следующий месяц</Button>
             )}
-            <Button type="button" variant="ghost" onClick={() => onCancel()}>Отменить обязательство</Button>
+            {!hasPayments && <Button type="button" variant="ghost" onClick={() => onCancel()}>Отменить начисление</Button>}
           </div>
+        )}
+        {manager && active && hasPayments && (
+          <p className="text-sm text-text-muted">
+            У начисления есть оплаты, поэтому оно остаётся в учёте. Ошибочную запись можно исправить в истории оплат.
+          </p>
         )}
       </section>
       <section className="space-y-3 rounded-xl border border-border-subtle bg-brand-white p-4 sm:p-6">

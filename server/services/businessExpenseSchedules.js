@@ -2,16 +2,11 @@ const { Op } = require('sequelize');
 const { sequelize, User } = require('../models');
 const { Expense, SalaryProfile, Event } = require('../models/BusinessExpenses');
 const { currentWorkday } = require('./collectorWorkdayService');
-const { expenseError, positiveAmount, money, decimal, isDay, nextMonth } = require('./businessExpenseRules');
+const { expenseError, positiveAmount, money, decimal, isDay, nextMonth, salaryDueDate } = require('./businessExpenseRules');
 const { text, optionalId, history, findExpense, assertOpen, paidFor, lockSchedule } = require('./businessExpensesService');
 
 const systemActor = { id: null, name: 'Автоматическое начисление' };
 const currentMonth = () => currentWorkday().slice(0, 7) + '-01';
-
-function dueDate(month, payDay) {
-  const days = new Date(Date.parse(nextMonth(month) + 'T00:00:00Z') - 86400000).getUTCDate();
-  return month.slice(0, 8) + String(Math.min(payDay, days)).padStart(2, '0');
-}
 
 async function generateSalary(profile, month, transaction) {
   const previous = await Expense.findOne({
@@ -27,7 +22,7 @@ async function generateSalary(profile, month, transaction) {
     }
     const row = await Expense.create({
       kind: 'salary', section: 'salary', title: 'Зарплата', employeeId: profile.userId, salaryProfileId: profile.id,
-      period, dueDate: dueDate(period, profile.payDay), amount: profile.baseAmount, salaryBase: profile.baseAmount,
+      period, dueDate: salaryDueDate(period, profile.payDay), amount: profile.baseAmount, salaryBase: profile.baseAmount,
     }, { transaction });
     await history(row, systemActor, 'created', transaction, { period, amount: row.amount });
   }

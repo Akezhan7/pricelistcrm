@@ -72,7 +72,7 @@ async function issue(input, user) {
 }
 
 async function cancel(id, reason, user) {
-  const cancelReason = text(reason, 500, true);
+  const cancelReason = text(reason, 500);
   const [count] = await Issue.update({ cancelledAt: new Date(), cancelledBy: user.name, cancelReason }, { where: { id, cancelledAt: null } });
   if (!count && !await Issue.findByPk(id)) throw expenseError('Выдача не найдена', 404);
 }
