@@ -34,6 +34,7 @@ export const SupplierPortalOrderDetails: React.FC = () => {
   const request = requests.find((row) => row.id === selected) || latest;
   const lateReply = request?.status === 'manual' && !request.responseSnapshot;
   const editable = request && request.id === latest?.id && (request.status === 'awaiting_supplier' || lateReply);
+  const reopened = editable && Boolean(request.requestSnapshot.reopenedFromRequestId);
   const isHistorical = request && request.id !== latest?.id;
   const originalTotal = request?.requestSnapshot.items.reduce((sum, item) => sum + Math.round(Number(item.unitPrice) * 100) * item.quantity, 0) || 0;
   const offeredTotal = request?.responseSnapshot?.reduce((sum, item) => sum + (item.availability === 'unavailable' ? 0 : Math.round(Number(item.unitPrice) * 100) * item.quantity), 0);
@@ -51,7 +52,11 @@ export const SupplierPortalOrderDetails: React.FC = () => {
       </div>
       {requests.length > 1 && !editable && <div className="max-w-sm"><Select label="История редакций" value={request.id} onChange={(event) => setSelected(Number(event.target.value))}>{requests.map((row) => <option value={row.id} key={row.id}>Редакция {row.revision} · {new Date(row.createdAt).toLocaleDateString('ru-RU')}</option>)}</Select></div>}
       {isHistorical && <Alert variant="warning" title="Вы просматриваете предыдущую редакцию"><Button variant="outline" size="sm" onClick={() => setSelected(latest.id)}>Открыть актуальную редакцию</Button></Alert>}
-      {request.requestSnapshot.publicComment && <details className="group rounded-xl border border-border-subtle border-l-[3px] border-l-brand-yellow bg-brand-white p-4"><summary className="flex cursor-pointer list-none items-start gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yellow [&::-webkit-details-marker]:hidden"><MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" aria-hidden /><span className="min-w-0 flex-1"><span className="block text-caption font-semibold">Комментарий закупщика</span><span className="mt-1 block truncate text-caption text-text-muted group-open:hidden">{request.requestSnapshot.publicComment}</span></span><ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-text-muted transition-transform group-open:rotate-180" aria-hidden /></summary><p className="mt-2 whitespace-pre-wrap break-words pl-7 text-body leading-relaxed text-text-muted">{request.requestSnapshot.publicComment}</p></details>}
+      {reopened && <Alert variant="warning" title="Уточните ответ">
+        <p className="whitespace-pre-wrap break-words">{request.requestSnapshot.publicComment}</p>
+        <p className="mt-2">Предыдущие ответы уже подставлены. Исправьте нужные позиции и отправьте ответ.</p>
+      </Alert>}
+      {!reopened && request.requestSnapshot.publicComment && <details className="group rounded-xl border border-border-subtle border-l-[3px] border-l-brand-yellow bg-brand-white p-4"><summary className="flex cursor-pointer list-none items-start gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yellow [&::-webkit-details-marker]:hidden"><MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" aria-hidden /><span className="min-w-0 flex-1"><span className="block text-caption font-semibold">Комментарий закупщика</span><span className="mt-1 block truncate text-caption text-text-muted group-open:hidden">{request.requestSnapshot.publicComment}</span></span><ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-text-muted transition-transform group-open:rotate-180" aria-hidden /></summary><p className="mt-2 whitespace-pre-wrap break-words pl-7 text-body leading-relaxed text-text-muted">{request.requestSnapshot.publicComment}</p></details>}
       {request.decisionReason && <Alert variant="warning" title="Решение закупщика"><p className="whitespace-pre-wrap break-words">{request.decisionReason}</p></Alert>}
       {lateReply && editable && <p className="text-body text-text-muted">Менеджер уже зафиксировал условия. Ваш ответ сохранится для сверки.</p>}
       {editable ? <SupplierResponseForm key={request.id} request={request} onSubmit={async (items, photos) => {
@@ -69,7 +74,10 @@ export const SupplierPortalOrderDetails: React.FC = () => {
       }} /> : <>
         {!isHistorical && request.status === 'awaiting_buyer' && <Alert variant="success" title="Ваш ответ отправлен"><p>Закупщик проверит наличие, цены и предложенные замены. Результат согласования появится в этой заявке.</p></Alert>}
         {!isHistorical && request.status === 'accepted' && <Alert variant="success" title="Поставка согласована"><p>Закупщик принял ваше предложение. Согласованные условия указаны ниже.</p></Alert>}
-        {request.status === 'rejected' && <Alert variant="warning" title="Ответ возвращён на пересогласование"><p>Дождитесь новой редакции заявки от закупщика — после этого сможете отправить новый ответ.</p></Alert>}
+        {request.status === 'rejected' && !isHistorical && <Alert variant="warning" title="Ответ возвращён на пересогласование">
+          <p>Когда будет доступна новая редакция, в ней можно будет исправить ответ.</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => { setSelected(null); void load(); }}>Проверить новую редакцию</Button>
+        </Alert>}
         {request.status === 'withdrawn' && <Alert variant="info" title="Согласование отозвано"><p>Ответ по этой редакции больше не требуется.</p></Alert>}
         <div className="overflow-hidden rounded-card border border-border-subtle bg-brand-white shadow-sm"><div className="border-b border-border-subtle px-4 py-4 sm:px-5"><h2 className="text-section-title">{request.acceptedSnapshot ? 'Согласованный состав' : 'Состав заявки'}</h2><p className="mt-1 text-caption text-text-muted">{request.responseSnapshot ? 'Ваш ответ и исходные условия закупщика' : 'Исходные условия закупщика'}</p></div>
           <div className="divide-y divide-border-subtle">{request.requestSnapshot.items.map((item, index) => {

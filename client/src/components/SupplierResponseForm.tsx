@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, MessageSquarePlus, ShieldCheck } from 'lucide-react';
 import { Alert, Button, Input, Textarea } from './ui';
 import { ProcurementProductThumbnail } from './ProcurementProductThumbnail';
+import { SupplierReplacementPhoto } from './SupplierReplacementPhoto';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { formatPriceKZT } from '../utils/format';
 import { cn } from '../utils/cn';
@@ -17,10 +18,13 @@ const availabilityOptions = [
 
 export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit: (items: SupplierResponseItem[], photos?: SupplierResponsePhotos) => Promise<void> }> = ({ request, onSubmit }) => {
   const { confirm } = useConfirmDialog();
-  const [rows, setRows] = useState<SupplierResponseItem[]>(() => request.requestSnapshot.items.map((item) => ({
-    orderItemId: item.orderItemId, availability: 'available', quantity: item.quantity,
-    unitPrice: item.unitPrice, comment: '', replacementDescription: '',
-  })));
+  const [rows, setRows] = useState<SupplierResponseItem[]>(() => {
+    const previous = new Map(request.draftResponse?.map((item) => [item.orderItemId, item]));
+    return request.requestSnapshot.items.map((item) => previous.get(item.orderItemId) ?? {
+      orderItemId: item.orderItemId, availability: 'available', quantity: item.quantity,
+      unitPrice: item.unitPrice, comment: '', replacementDescription: '',
+    });
+  });
   const [commentsOpen, setCommentsOpen] = useState<number[]>([]);
   const [photos, setPhotos] = useState<SupplierResponsePhotos>({});
   const [dirty, setDirty] = useState(false);
@@ -49,7 +53,12 @@ export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit
     if (!valid) { setError('Проверьте количество, цену и описание каждой замены'); submitting.current = false; return; }
     if (!(await confirm({ title: 'Отправить ответ закупщику?', message: `Итог предложения: ${formatPriceKZT(total)}. После отправки изменение ответа возможно через пересогласование.`, confirmLabel: 'Отправить ответ' }))) { submitting.current = false; return; }
     setBusy(true); setError('');
-    try { await onSubmit(rows, photos); setDirty(false); } catch (err) { setError((err as Error).message); }
+    try {
+      await onSubmit(rows.map(({ replacementPhoto, ...row }) => ({
+        ...row, ...(row.availability === 'replacement' && replacementPhoto && { retainReplacementPhoto: true }),
+      })), photos);
+      setDirty(false);
+    } catch (err) { setError((err as Error).message); }
     finally { submitting.current = false; setBusy(false); }
   }}>
     <div className="min-w-0 space-y-4">
@@ -65,7 +74,10 @@ export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit
           return <section key={item.orderItemId} aria-label={`Позиция ${index + 1}: ${item.name}`} className={cn('grid grid-cols-2 items-start gap-3 px-4 py-5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_11rem_6rem_7rem_6rem]', changed && 'bg-surface-accent/40')}>
             <div className="col-span-2 flex min-w-0 items-start gap-2.5 lg:col-span-1"><ProcurementProductThumbnail product={{ name: item.name, image: item.image ?? undefined }} /><div className="min-w-0"><h3 className="break-words text-body font-semibold leading-snug">{item.name}</h3>{item.variationName && <p className="mt-0.5 text-caption text-text-muted">{item.variationName}: {item.variationValue}</p>}<p className="mt-1 break-all text-[11px] text-text-muted">{item.variationSku || item.article}</p><p className="mt-1.5 text-caption text-text-muted">Запрошено: <span className="tabular-nums text-brand-black">{item.quantity} × {formatPriceKZT(Number(item.unitPrice))}</span></p>{changed && <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-warning-dark"><span className="h-1 w-1 rounded-full bg-warning" aria-hidden />Условия изменены</span>}</div></div>
             <div className="col-span-2 lg:col-span-1"><p className="mb-1.5 text-caption font-medium lg:hidden">Наличие</p><div role="radiogroup" aria-label={`Наличие: ${item.name}`} className="grid grid-cols-3 gap-0.5 rounded-lg border border-border-subtle bg-surface-page p-0.5">{availabilityOptions.map(({ value, label }) => <label key={value} className="min-w-0 cursor-pointer">
-              <input type="radio" name={`availability-${item.orderItemId}`} aria-label={`${label}: ${item.name}`} value={value} checked={row.availability === value} disabled={busy} className="peer sr-only" onChange={() => change(index, { availability: value, quantity: value === 'unavailable' ? 0 : row.quantity || item.quantity })} />
+              <input type="radio" name={`availability-${item.orderItemId}`} aria-label={`${label}: ${item.name}`} value={value} checked={row.availability === value} disabled={busy} className="peer sr-only" onChange={() => change(index, {
+                availability: value, quantity: value === 'unavailable' ? 0 : row.quantity || item.quantity,
+                ...(absent && value !== 'unavailable' && Number(row.unitPrice) === 0 && { unitPrice: item.unitPrice }),
+              })} />
               <span className={cn('flex min-h-11 items-center justify-center rounded-md px-1 text-caption font-medium transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-brand-yellow peer-disabled:cursor-not-allowed peer-disabled:opacity-50', row.availability === value ? value === 'available' ? 'bg-brand-white text-brand-black shadow-sm' : value === 'unavailable' ? 'bg-danger-light text-danger-dark shadow-sm' : 'bg-brand-yellow/20 text-brand-black shadow-sm' : 'text-text-muted hover:bg-brand-white')}>{label}</span>
             </label>)}</div></div>
             {!absent ? <>
@@ -86,14 +98,20 @@ export const SupplierResponseForm: React.FC<{ request: SupplierRequest; onSubmit
                     });
                   }}>Убрать фото</Button>
                 </div>
-              ) : (
-                <Input label="Фото аналога" id={`replacement-photo-${item.orderItemId}`} type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  setDirty(true);
-                  setPhotos((current) => ({ ...current, [item.orderItemId]: file }));
-                }} />
-              )}
+              ) : <div className="min-w-0 space-y-2">
+                {row.replacementPhoto && <div className="flex flex-wrap items-center gap-2">
+                  <SupplierReplacementPhoto path={row.replacementPhoto.url} />
+                  <Button type="button" variant="ghost" size="sm" disabled={busy}
+                    onClick={() => change(index, { replacementPhoto: undefined })}>Убрать фото</Button>
+                </div>}
+                <Input label={row.replacementPhoto ? 'Заменить фото аналога' : 'Фото аналога'}
+                  id={`replacement-photo-${item.orderItemId}`} type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    change(index, { replacementPhoto: undefined });
+                    setPhotos((current) => ({ ...current, [item.orderItemId]: file }));
+                  }} />
+              </div>}
             </div>}
             <div className="col-span-2 lg:col-span-5"><button type="button" disabled={busy} aria-label={`${commentOpen ? 'Скрыть' : row.comment ? 'Изменить' : 'Добавить'} комментарий: ${item.name}`} aria-expanded={commentOpen} aria-controls={`comment-panel-${item.orderItemId}`} onClick={() => setCommentsOpen((current) => commentOpen ? current.filter((id) => id !== item.orderItemId) : [...current, item.orderItemId])} className="inline-flex min-h-[2.25rem] items-center gap-1.5 rounded-md text-caption text-text-muted hover:text-brand-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yellow"><MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />{commentOpen ? 'Скрыть комментарий' : row.comment ? 'Комментарий добавлен' : 'Добавить комментарий'}</button>{commentOpen && <div id={`comment-panel-${item.orderItemId}`} className="mt-2"><Textarea aria-label={`Комментарий: ${item.name}`} id={`comment-${item.orderItemId}`} placeholder="Уточнение для закупщика" maxLength={2000} rows={2} disabled={busy} value={row.comment} onChange={(event) => change(index, { comment: event.target.value })} /></div>}</div>
           </section>;

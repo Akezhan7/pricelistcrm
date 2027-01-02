@@ -15,6 +15,7 @@ export interface SupplierResponseItem {
   orderItemId: number; availability: 'available' | 'unavailable' | 'replacement'; quantity: number;
   unitPrice: string; comment: string; replacementDescription: string;
   replacementPhoto?: { url: string };
+  retainReplacementPhoto?: boolean;
 }
 export type SupplierResponsePhotos = Record<number, File>;
 export interface SupplierAcceptedItem {
@@ -24,8 +25,9 @@ export interface SupplierAcceptedItem {
 }
 export interface SupplierRequest {
   id: number; orderId: number; revision: number; status: SupplierRequestStatus;
-  requestSnapshot: { orderId: number; orderNumber: string; supplierId: number; publicComment: string; items: SupplierRequestItem[] };
+  requestSnapshot: { orderId: number; orderNumber: string; supplierId: number; publicComment: string; items: SupplierRequestItem[]; reopenedFromRequestId?: number };
   responseSnapshot: SupplierResponseItem[] | null;
+  draftResponse?: SupplierResponseItem[];
   acceptedSnapshot: { items: SupplierAcceptedItem[]; totalAmount: string; status: string; manualResponse?: SupplierResponseItem[] } | null;
   createdAt: string; respondedAt: string | null; decidedAt: string | null; decisionReason: string | null;
   decisionHistory?: { action: string; actorId: number; actorName: string; at: string; reason: string | null }[];

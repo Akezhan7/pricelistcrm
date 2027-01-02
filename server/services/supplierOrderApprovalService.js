@@ -33,6 +33,18 @@ function hashSnapshot(snapshot) {
   return createHash('sha256').update(JSON.stringify(data)).digest('hex');
 }
 
+function previousSupplierReply(request, previous) {
+  if (!previous || previous.id !== request.requestSnapshot.reopenedFromRequestId
+    || previous.orderId !== request.orderId || previous.supplierId !== request.supplierId) return [];
+  const originals = new Map(previous.requestSnapshot.items.map((item) => [item.orderItemId, item]));
+  const current = new Map(request.requestSnapshot.items.map((item) => [item.orderItemId, item]));
+  return (previous.responseSnapshot || []).filter(({ orderItemId }) => {
+    const before = originals.get(orderItemId);
+    const after = current.get(orderItemId);
+    return before && after && before.productId === after.productId && before.productVariationId === after.productVariationId;
+  });
+}
+
 function normalizeSupplierResponse(snapshot, items, photos = new Map()) {
   if (!Array.isArray(items) || items.length !== snapshot.items.length) throw portalError(400, 'Ответьте на каждую позицию заявки');
   const byId = new Map();
@@ -181,9 +193,11 @@ async function publishSupplierRequest({ orderId, actorId, publicComment = '', tr
     await ensurePortalAccount({ supplierId: order.supplierId, actorId, transaction });
     const items = await loadItems(order.id, transaction);
     if (!items.length) throw portalError(409, 'В заявке нет товаров');
-    const snapshot = buildRequestSnapshot(order, items, publicComment.trim());
-    const contentHash = hashSnapshot(snapshot);
     const previous = await latestRequest(order.id, transaction);
+    const reopening = previous?.status === 'rejected' && previous.supplierId === order.supplierId;
+    const snapshot = buildRequestSnapshot(order, items, publicComment.trim() || (reopening ? previous.decisionReason || '' : ''));
+    if (reopening) snapshot.reopenedFromRequestId = previous.id;
+    const contentHash = hashSnapshot(snapshot);
     if (previous?.status === 'awaiting_supplier' && previous.contentHash === contentHash) return previous;
     if (previous && ['awaiting_buyer', 'accepted', ...MANUAL_STATUSES].includes(previous.status)) throw portalError(409, 'Сначала примите, верните или отзовите предыдущий ответ');
     if (previous && ACTIVE_STATUSES.includes(previous.status)) await previous.update({ status: 'superseded',
@@ -205,6 +219,19 @@ async function submitSupplierResponse({ orderId, requestId, supplierAccountId, s
     if (!account?.isActive || !supplier?.isActive || Number(account.supplierId) !== Number(supplierId)) throw portalError(401, 'Доступ отключён');
     const request = await SupplierOrderRequest.findOne({ where: { id: requestId, orderId, supplierId }, transaction, lock: true });
     if (!request || request.requestSnapshot.internalOnly) throw portalError(404, 'Запрос не найден');
+    if (request.requestSnapshot.reopenedFromRequestId && Array.isArray(items)
+      && items.some((item) => item?.availability === 'replacement' && item.retainReplacementPhoto === true)) {
+      const previous = await SupplierOrderRequest.findOne({
+        where: { id: request.requestSnapshot.reopenedFromRequestId, orderId, supplierId }, transaction,
+      });
+      const prior = new Map(previousSupplierReply(request, previous).map((row) => [row.orderItemId, row]));
+      photos = new Map(photos);
+      for (const item of items) {
+        if (item?.availability !== 'replacement' || item.retainReplacementPhoto !== true || photos.has(item.orderItemId)) continue;
+        const photo = prior.get(item.orderItemId)?.replacementPhoto;
+        if (photo) photos.set(item.orderItemId, photo);
+      }
+    }
     const response = normalizeSupplierResponse(request.requestSnapshot, items, photos);
     if (request.responseSnapshot) {
       const compareUploads = (rows) => rows.map(({ replacementPhoto, ...row }) => ({
@@ -293,6 +320,8 @@ async function decideSupplierResponse({ orderId, requestId, actorId, action, rea
   const { releaseOrderItemLinks } = require('./orderItemLinkService');
   return lockedOrder(orderId, async (order, transaction) => {
     const request = await latestRequest(order.id, transaction);
+    if (action === 'reject' && request?.requestSnapshot.reopenedFromRequestId === Number(requestId)
+      && request.requestSnapshot.publicComment === reason.trim()) return request;
     if (!request || request.id !== Number(requestId)) throw portalError(409, 'Запрос больше не актуален');
     if ((action === 'accept' && request.status === 'accepted') || (action === 'reject' && request.status === 'rejected') ||
         (action === 'withdraw' && request.status === 'withdrawn') ||
@@ -313,8 +342,9 @@ async function decideSupplierResponse({ orderId, requestId, actorId, action, rea
     }
     if (request.status !== 'awaiting_buyer') throw portalError(409, 'Сначала дождитесь ответа поставщика');
     if (action === 'reject') {
+      if (Number(request.supplierId) !== Number(order.supplierId)) throw portalError(409, 'Поставщик заявки изменён');
       await request.update({ status: 'rejected', ...(await recordDecision(request, 'reject', actorId, reason.trim(), transaction)) }, { transaction });
-      return request;
+      return publishSupplierRequest({ orderId, actorId, publicComment: reason.trim(), transaction });
     }
     const existing = await loadItems(order.id, transaction);
     const current = buildRequestSnapshot(order, existing, request.requestSnapshot.publicComment);
@@ -430,6 +460,6 @@ async function confirmSupplierManually({ orderId, actorId, basis, reason, items,
   });
 }
 
-module.exports = { ACTIVE_STATUSES, normalizeSupplierResponse, buildRequestSnapshot, hashSnapshot, buildAcceptedItems,
+module.exports = { ACTIVE_STATUSES, normalizeSupplierResponse, buildRequestSnapshot, hashSnapshot, buildAcceptedItems, previousSupplierReply,
   assertSupplierApprovalAllowsAction, assertOrderSupplierApproval, lockAndCheckOrder, latestRequest,
   publishSupplierRequest, submitSupplierResponse, decideSupplierResponse, getManualSupplierDraft, confirmSupplierManually };

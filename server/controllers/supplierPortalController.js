@@ -1,7 +1,7 @@
 const { Op } = require('sequelize');
 const { sequelize, Supplier, SupplierPortalAccount, SupplierOrderRequest, Product } = require('../models');
 const { authenticateSupplier, authenticateSupplierLink, savePortalAccount, publicAccount, getSupplierAccessUrl, portalError } = require('../services/supplierPortalService');
-const { submitSupplierResponse } = require('../services/supplierOrderApprovalService');
+const { submitSupplierResponse, previousSupplierReply } = require('../services/supplierOrderApprovalService');
 const { readSupplierResponseWithPhotos, discardUnattachedSupplierPhotos } = require('../middleware/supplierResponsePhotos');
 
 function handle(action) {
@@ -32,7 +32,13 @@ async function publicRequests(requests) {
     ? await Product.findAll({ where: { id: { [Op.in]: productIds } }, attributes: ['id', 'image'], raw: true })
     : [];
   const images = new Map(products.map((product) => [Number(product.id), product.image]));
-  return requests.map((request) => publicRequest(request, images));
+  const history = new Map(requests.map((request) => [request.id, request]));
+  return requests.map((request) => ({
+    ...publicRequest(request, images),
+    ...(request.status === 'awaiting_supplier' && request.requestSnapshot.reopenedFromRequestId && {
+      draftResponse: previousSupplierReply(request, history.get(request.requestSnapshot.reopenedFromRequestId)),
+    }),
+  }));
 }
 
 function publicRequest(request, images) {

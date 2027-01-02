@@ -325,9 +325,26 @@ async function main() {
   const revision2 = await publishSupplierRequest({ orderId: staleOrder.id, actorId: buyer.id });
   await submitSupplierResponse({ orderId: staleOrder.id, requestId: revision2.id, supplierId: suppliers[0].id, supplierAccountId: account.id,
     items: revision2.requestSnapshot.items.map((item) => ({ orderItemId: item.orderItemId, availability: 'available', quantity: 10, unitPrice: '2.10' })) });
-  await decideSupplierResponse({ orderId: staleOrder.id, requestId: revision2.id, actorId: buyer.id, action: 'reject', reason: 'Уточните цену' });
+  const decisionUrl = `/orders/${staleOrder.id}/supplier-requests/${revision2.id}/decision`;
+  const reroute = () => http(decisionUrl, { method: 'POST', body: { action: 'reject', reason: 'Уточните цену' } });
+  const [revision3, retryReturn] = await Promise.all([reroute(), reroute()]);
+  assert.equal(revision3.id, retryReturn.id);
+  assert.equal(revision3.revision, 3);
+  assert.equal(revision3.status, 'awaiting_supplier');
   assert.equal((await revision2.reload()).decisionReason, 'Уточните цену');
-  assert.equal((await publishSupplierRequest({ orderId: staleOrder.id, actorId: buyer.id })).revision, 3);
+  const detailPath = `/supplier-portal/orders/${staleOrder.id}`;
+  const reopened = (await http(detailPath, { token: supplierSession.token })).requests[0];
+  assert.equal(reopened.id, revision3.id);
+  assert.equal(reopened.requestSnapshot.publicComment, 'Уточните цену');
+  assert.equal(reopened.responseSnapshot, null);
+  assert.equal(reopened.draftResponse[0].unitPrice, '2.10');
+  const corrected = await http(`${detailPath}/responses`, { token: supplierSession.token, method: 'POST', body: {
+    requestId: reopened.id, items: [{ ...reopened.draftResponse[0], unitPrice: '3.10' }],
+  } });
+  assert.equal(corrected.status, 'awaiting_buyer');
+  assert.equal(corrected.responseSnapshot[0].unitPrice, '3.10');
+  assert.equal((await revision2.reload()).responseSnapshot[0].unitPrice, '2.10');
+  assert.equal((await reroute()).id, revision3.id);
 
   const lifecycleOrder = await makeOrder(2);
   const lifecycleItems = await OrderItem.findAll({ where: { orderId: lifecycleOrder.id }, order: [['id', 'ASC']] });
@@ -755,6 +772,18 @@ async function main() {
   const replayedPhoto = await sendPhoto(imagePng);
   assert.equal(replayedPhoto.status, 200);
   assert.equal((await replayedPhoto.json()).data.responseSnapshot[0].replacementPhoto.url, savedPhoto);
+  assert.equal(storedPhotos(), photoCount + 1);
+
+  const photoCorrection = await decideSupplierResponse({
+    orderId: photoOrder.id, requestId: photoRequest.id, actorId: buyer.id, action: 'reject', reason: 'Исправьте цену аналога',
+  });
+  const correctedPhoto = await http(`/supplier-portal/orders/${photoOrder.id}/responses`, {
+    token: currentSupplier.token, method: 'POST', body: {
+      requestId: photoCorrection.id,
+      items: [{ ...photoPayload.items[0], unitPrice: '2.50', retainReplacementPhoto: true }],
+    },
+  });
+  assert.equal(correctedPhoto.responseSnapshot[0].replacementPhoto.url, savedPhoto);
   assert.equal(storedPhotos(), photoCount + 1);
 
   const quoteProducts = await Product.bulkCreate(Array.from({ length: 21 }, (_, index) => ({

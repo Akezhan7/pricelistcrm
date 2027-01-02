@@ -35,6 +35,26 @@ test('supplier submits unavailable and replacement rows without changing the ori
   expect(request.requestSnapshot.items[0].quantity).toBe(5);
 });
 
+test('a reopened offer prefills the previous answer and lets the supplier correct its price', async () => {
+  const request = { id: 2, status: 'awaiting_supplier', requestSnapshot: { items: [
+    { orderItemId: 21, name: 'Скотч', article: 'TAPE', quantity: 20, unitPrice: '420.00' },
+  ] }, draftResponse: [{ orderItemId: 21, availability: 'replacement', quantity: 12, unitPrice: '450.00',
+    comment: 'В наличии 12 штук', replacementDescription: 'Скотч 48 мм', replacementPhoto: { url: '/uploads/tape.jpg' } }],
+  } as SupplierRequest;
+  const submit = jest.fn().mockResolvedValue(undefined);
+  render(<ConfirmDialogProvider><SupplierResponseForm request={request} onSubmit={submit} /></ConfirmDialogProvider>);
+  expect(screen.getByLabelText('Количество: Скотч')).toHaveValue(12);
+  expect(screen.getByLabelText('Цена: Скотч')).toHaveValue(450);
+  expect(screen.getByRole('link', { name: 'Открыть фото аналога' })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Цена: Скотч'), { target: { value: '440' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить ответ' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Отправить ответ' }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith([{
+    orderItemId: 21, availability: 'replacement', quantity: 12, unitPrice: '440',
+    comment: 'В наличии 12 штук', replacementDescription: 'Скотч 48 мм', retainReplacementPhoto: true,
+  }], {}));
+});
+
 test('optional comments and failed submission preserve edited quantities and prices', async () => {
   const request = { id: 2, status: 'awaiting_supplier', requestSnapshot: { items: [
     { orderItemId: 21, name: 'Скотч', article: 'TAPE', quantity: 20, unitPrice: '420.00' },
